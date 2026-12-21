@@ -65,20 +65,26 @@ function resumo(estado, mes) {
   const m = mes < 0 ? estado.dezembro : estado.meses[mes], porCategoria = {}, porPessoa = {};
   let gastos = 0;
   const investido = soma(m.investimentos, 2);
-  const lista = m.gastos.map(g => {
+  for (const g of m.gastos) {
     gastos += g[3];
     const cat = g[2] || 'Sem categoria';
     porCategoria[cat] = (porCategoria[cat] || 0) + g[3];
     const quem = g[4] || 'Sem nome';
     porPessoa[quem] = (porPessoa[quem] || 0) + g[3];
-    return { gasto: g, resta: m.salario - investido - gastos };
-  });
+  }
   return {
-    salario: m.salario, gastos, investido, sobra: m.salario - gastos - investido, lista,
+    salario: m.salario, gastos, investido, sobra: m.salario - gastos - investido,
     categorias: Object.entries(porCategoria).sort((a, b) => b[1] - a[1]),
     pessoas: Object.entries(porPessoa).sort((a, b) => b[1] - a[1]),
     faltaMeta: Math.max(0, Math.round(m.salario * estado.meta) - investido),
   };
+}
+
+// Gastos separados por dia, do mais novo para o mais antigo: [data, total, [[gasto, posição no mês]]]. Sem data fica no fim.
+function porDia(gastos, categoria) {
+  const dias = {};
+  gastos.forEach((g, i) => { if (!categoria || (g[2] || 'Sem categoria') === categoria) (dias[g[0]] ??= []).unshift([g, i]); });
+  return Object.entries(dias).sort((a, b) => a[0] < b[0] ? 1 : -1).map(([data, itens]) => [data, itens.reduce((t, x) => t + x[0][3], 0), itens]);
 }
 
 // Uma conta está paga quando o mês tem um gasto com o nome dela. As parcelas também são compromisso certo.

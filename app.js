@@ -6,18 +6,20 @@ const $ = s => document.querySelector(s);
 const icone = c => ICONES[c] || '🏷️';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const reais = c => (Math.round(c) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const semCifrao = c => (c / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const inteiro = c => Math.round(c / 100).toLocaleString('pt-BR');
 const pct = (v, t) => (v / t * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
 const centavos = t => Number(t.replace(/\D/g, '').slice(0, 10));
 const hoje = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const mesAtual = () => new Date().getMonth(), anoAtual = () => new Date().getFullYear();
 const nomeMes = m => MESES[(m + 12) % 12].toLowerCase(); // -1 = dezembro do ano passado
+const SEMANA = ['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
 const dia = d => d ? `${d.slice(8)}/${d.slice(5, 7)}` : 'sem data';
 
 // ---------- guardado no iPhone: a ligação, a última planilha vista e a fila do que falta enviar ----------
 let app = { nome: '', url: '', codigo: '', estado: null, fila: [], fotos: {} };
 try { app = { ...app, ...JSON.parse(localStorage.getItem(CHAVE) || '{}') }; } catch { /* sem dados legíveis: pede a ligação de novo */ }
-let tela = 'gastar', mes = mesAtual(), marcado = mesAtual(), digitado = 0, descricao = '', vezes = 1, filtro = '', larguras = [0, 0];
+let tela = 'gastar', mes = mesAtual(), marcado = mesAtual(), digitado = 0, descricao = '', vezes = 1, filtro = '', parte = 'resumo', todas = false, larguras = [0, 0];
 let enviando = null, situacao = ''; // situacao: '' | 'rede' | 'codigo' | 'falha'
 
 function guardar(novo) {
@@ -99,23 +101,31 @@ function topo() {
   let corpo = '';
   if (tela === 'gastar' || noMes) {
     const e = visto(), r = resumo(e, m);
+    if (r.sobra < 0 && r.salario) h.className = 'negativo';
     if (!r.salario) {
       corpo = `<div class="pergunta">Quanto vocês ganham em ${MESES[m].toLowerCase()}?</div><button class="acao clara" data-acao="salario">Colocar meu salário</button>`;
     } else {
-      if (r.sobra < 0) h.className = 'negativo';
       const base = Math.max(r.salario, r.gastos + r.investido);
       // a marca de hoje: o que é certo (contas fixas e parcelas) já entra inteiro; só o resto anda com os dias
       const d = new Date(), c = contasDoMes(e, m), livre = Math.max(0, base - c.pagas - c.falta);
       const ponto = (c.pagas + livre * d.getDate() / new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()) / base * 100;
       const hojeNaRegua = m === mesAtual() ? `<i class="hoje" style="left:${ponto}%"></i><span style="left:${Math.min(94, Math.max(6, ponto))}%">hoje</span>` : '';
       corpo = `<div>${r.sobra < 0 ? 'Passou do salário em' : m === mesAtual() ? 'Ainda resta' : 'Sobrou'}</div><div class="resta">${reais(Math.abs(r.sobra))}</div>
-        <div class="regua" role="img" aria-label="Gastos: ${pct(r.gastos, r.salario)} do salário. Investido: ${pct(r.investido, r.salario)}.">
+        <div class="regua" role="img" aria-label="Gastos: ${pct(r.gastos, r.salario)} do salário. Guardado: ${pct(r.investido, r.salario)}.">
         <i class="g" style="width:${larguras[0]}%"></i><i class="v" style="left:${larguras[0]}%;width:${larguras[1]}%"></i>${hojeNaRegua}</div>`;
       larguras = [r.gastos / base * 100, r.investido / base * 100];
     }
+    if (noMes && (r.salario || r.gastos || r.investido)) corpo += `<div class="numeros">
+      ${r.salario ? `<button data-acao="salario" aria-label="Salário de vocês dois: ${reais(r.salario)}. Tocar para somar ou corrigir"><span>Salário <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.500 4.500l3 3L8 19z"/></svg></span><b>${semCifrao(r.salario)}</b></button>` : ''}
+      <div><span><i class="g"></i>Gastos${r.salario ? `, ${Math.round(r.gastos / r.salario * 100)}%` : ''}</span><b>${semCifrao(r.gastos)}</b></div>
+      <div><span><i class="v"></i>Guardado</span><b>${semCifrao(r.investido)}</b></div></div>`;
+  }
+  if (tela === 'investir') {
+    const r = rendimento(visto())[mesAtual()];
+    corpo = `<div>Já guardamos</div><div class="resta">${reais(r.saldo)}</div>${r.juros >= 1 ? `<div class="juros">${reais(r.juros)} vieram dos juros.</div>` : ''}`;
   }
   h.innerHTML = `<div class="cabeca">${nome}${ligacao()}</div>${corpo}`;
-  const g = h.querySelector('.g'), v = h.querySelector('.v');
+  const g = h.querySelector('.regua .g'), v = h.querySelector('.regua .v');
   if (g) {
     g.getBoundingClientRect(); // desenha a largura antiga antes, para a régua crescer até a nova
     g.style.width = v.style.left = larguras[0] + '%';
@@ -123,30 +133,51 @@ function topo() {
   }
 }
 
-const barra = (nome, valor, maior, nota) => `<div class="barra"><div><span>${nome}</span><strong>${reais(valor)}</strong></div><i style="width:${valor / maior * 100}%"></i><small class="nota">${nota}</small></div>`;
+const barra = (nome, valor, maior, cor) => `<div class="barra"><div><span>${nome}</span><strong>${reais(valor)}</strong></div><u><i style="width:${valor / maior * 100}%${cor ? `;background:${cor}` : ''}"></i></u></div>`;
+
+// Cada pessoa tem sempre a mesma cor nos dois celulares: vale a ordem alfabética dos nomes.
+function pessoas(e) {
+  const nomes = [...new Set([app.nome, ...[e.dezembro, ...e.meses].filter(Boolean).flatMap(m => m.gastos.map(g => g[4]))])].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const inicial = n => n[0].toUpperCase();
+  return Object.fromEntries(nomes.map((n, i) => [n, { cor: `var(--pessoa${i % 3})`, letra: nomes.some(o => o !== n && inicial(o) === inicial(n)) ? inicial(n) + n.slice(1, 2) : inicial(n) }]));
+}
+const bolinha = (nome, p) => `<i class="bolinha" role="img" aria-label="${esc(nome || 'Sem nome')}" style="background:${p ? p.cor : 'var(--suave)'}">${p ? esc(p.letra) : '?'}</i>`;
+
+// Do primeiro mês com movimento até hoje (ou até o último, se já houver parcelas adiante).
+const comMovimento = v => { const cheios = [mesAtual(), ...v.flatMap((x, i) => x ? [i] : [])]; return [Math.min(...cheios), Math.max(...cheios)]; };
 
 // series = [[nome, cor, valor de cada mês]], empilhadas. Os números do mês tocado aparecem na legenda.
 function colunas(series, frase) {
-  const maior = Math.max(...MESES.map((_, i) => series.reduce((t, s) => t + s[2][i], 0)));
+  const total = MESES.map((_, i) => series.reduce((t, s) => t + s[2][i], 0)), maior = Math.max(...total);
   if (!maior) return '';
   const casa = 10 ** Math.floor(Math.log10(maior)), teto = [1, 2, 4, 5, 10].map(n => n * casa).find(n => n >= maior);
   const legenda = series.map(([n, cor, v]) => `<span><i class="chave" style="background:var(${cor})"></i>${n} ${reais(v[marcado])}</span>`).join('');
   const grade = [1, .5, 0].map(p => `<hr style="bottom:${p * 100}%">${p ? `<em style="top:${(1 - p) * 100}%">R$ ${inteiro(teto * p)}</em>` : ''}`).join('');
-  const meses = MESES.map((m, i) => `<button data-marcar="${i}" aria-pressed="${i === marcado}" aria-label="${m}: ${series.map(s => `${s[0]} ${reais(s[2][i])}`).join(', ')}">${
+  const [de, ate] = comMovimento(total);
+  const meses = MESES.map((m, i) => i < de || i > ate ? '' : `<button data-marcar="${i}" aria-pressed="${i === marcado}" aria-label="${m}: ${series.map(s => `${s[0]} ${reais(s[2][i])}`).join(', ')}">${
     series.filter(s => s[2][i] > 0).map(s => `<i style="height:${s[2][i] / teto * 100}%;background:var(${s[1]})"></i>`).join('')}<span>${m.slice(0, 3)}</span></button>`).join('');
   return `<div class="leitura" aria-live="polite"><b>${MESES[marcado]}: ${frase(marcado)}</b>${legenda}</div><div class="grafico">${grade}${meses}</div>`;
 }
 
 // A foto começa em preto e branco e ganha cor conforme o dinheiro chega.
-function cartaoSonho({ sonho: [chave, nome, valor, prioridade, comprado, foto], tem, falta, ate }, porMes, primeiro) {
-  const parte = comprado ? 100 : Math.floor(tem / valor * 100), src = app.fotos[foto];
-  const imagem = classe => src ? `<img class="${classe}" src="${esc(src)}" alt="">` : `<i class="${classe} semfoto">✨</i>`;
-  const frase = comprado ? 'Comprado' : falta ? `Já temos ${reais(tem)}. Faltam ${reais(falta)}.` : 'Dinheiro completo. Já dá para comprar!';
-  const n = falta && porMes ? Math.ceil(ate / porMes) : 0, m = mesAtual() + n; // acima de 5 anos a data só desanima
-  const quando = n && n <= 60 ? `No ritmo de vocês, chega em ${nomeMes(m % 12)} de ${anoAtual() + Math.floor(m / 12)}.` : '';
-  const passo = [25, 50, 75].find(p => p > parte), proximo = primeiro && falta && passo ? `Próximo passo: ${passo}%. Faltam ${reais(Math.ceil(valor * passo / 100) - tem)}.` : '';
-  return `<button class="sonho" data-sonho="${esc(chave)}"><span class="quadro">${imagem('cinza')}<span class="cor" style="clip-path:inset(0 ${100 - parte}% 0 0)">${imagem('')}</span>${parte > 0 && parte < 100 ? `<i class="ponta" style="left:${parte}%"></i>` : ''}<b>${parte}%</b></span>
-    <span class="nome"><strong>${esc(nome)}</strong><strong>${reais(valor)}</strong></span><small>${PRIORIDADES[prioridade][1]}. ${frase}</small>${quando || proximo ? `<small class="ritmo">${[quando, proximo].filter(Boolean).join('<br>')}</small>` : ''}</button>`;
+function foto([, , , , , f], parte) {
+  const src = app.fotos[f], imagem = classe => src ? `<img class="${classe}" src="${esc(src)}" alt="">` : `<i class="${classe} semfoto">✨</i>`;
+  return `<span class="quadro">${parte < 100 ? imagem('cinza') : ''}<span class="cor" style="clip-path:inset(0 ${100 - parte}% 0 0)">${imagem('')}</span>${parte > 0 && parte < 100 ? `<i class="ponta" style="left:${parte}%"></i>` : ''}</span>`;
+}
+const porcento = ({ sonho, tem }) => sonho[4] ? 100 : Math.floor(tem / sonho[2] * 100);
+function quando({ falta, ate }, porMes) { // acima de 5 anos a data só desanima
+  const n = falta && porMes ? Math.ceil(ate / porMes) : 0, m = mesAtual() + n;
+  return n && n <= 60 ? `chega em ${nomeMes(m % 12)} de ${anoAtual() + Math.floor(m / 12)}` : '';
+}
+function sonhoGrande(s, porMes) {
+  const { sonho, tem, falta } = s, [chave, nome, valor, prioridade, , f] = sonho, parte = porcento(s), data = quando(s, porMes), passo = [25, 50, 75].find(p => p > parte);
+  return `<button class="grupo sonho" data-sonho="${esc(chave)}"><span class="moldura">${foto(sonho, parte)}${app.fotos[f] ? '' : '<span class="colocar">Colocar foto</span>'}<b>${parte}%</b></span>
+    <span class="nome"><strong>${esc(nome)}</strong><strong>${reais(valor)}</strong></span><small>${PRIORIDADES[prioridade][1]}. ${falta ? `Faltam ${reais(falta)}.` : 'Dinheiro completo. Já dá para comprar!'}</small>${
+    data ? `<small class="ritmo">No ritmo de vocês, ${data}.</small>` : ''}${falta && passo ? `<small>Próximo passo: ${passo}%, faltam ${reais(Math.ceil(valor * passo / 100) - tem)}.</small>` : ''}</button>`;
+}
+function sonhoLinha(s, porMes) {
+  const { sonho, falta } = s, [chave, nome, valor, prioridade, comprado] = sonho, data = quando(s, porMes);
+  return `<button class="linha sonhinho" data-sonho="${esc(chave)}">${foto(sonho, porcento(s))}<span>${esc(nome)}<small>${comprado ? 'Comprado' : falta ? [PRIORIDADES[prioridade][1], data].filter(Boolean).join(', ') : 'Já dá para comprar!'}</small></span><strong>${reais(valor)}${comprado ? '' : `<small>${porcento(s)}%</small>`}</strong></button>`;
 }
 
 // Mês que acabou: quanto sobrou, o que mudou e o convite para mandar a sobra a um sonho.
@@ -162,13 +193,27 @@ function fechamento(e, m) {
 }
 
 function contasFixas(e, r) {
-  const c = contasDoMes(e, mes), dHoje = new Date().getDate();
-  const nota = !c.itens.length ? 'Aluguel, internet, escola: cadastre uma vez e, todo mês, é só tocar em Paguei.'
-    : c.falta ? `Ainda faltam ${reais(c.falta)}.${r.salario && r.sobra >= c.falta ? ` Depois delas, restam ${reais(r.sobra - c.falta)}.` : ''}` : 'Tudo pago neste mês.';
-  return `<h2>Contas fixas</h2><p class="nota">${nota}</p>
-    ${c.itens.map(({ conta: [chave, nome, valor, , d], paga }) => `<div class="linha"><button class="abre" data-conta="${esc(chave)}">${esc(nome)}<small>${reais(valor)}, ${paga < 0 && d < dHoje ? 'venceu' : 'vence'} dia ${d}</small></button>${
-      paga < 0 ? `<button class="pagar" data-pagar="${esc(chave)}" aria-label="Paguei: ${esc(nome)}">Paguei</button>` : `<button class="paga" data-gasto="${paga}" aria-label="${esc(nome)} paga. Tocar para mudar">✓ ${reais(e.meses[mes].gastos[paga][3])}</button>`}</div>`).join('')}
-    <button class="acao leve" data-acao="conta">Nova conta fixa</button>`;
+  const c = contasDoMes(e, mes), dHoje = new Date().getDate(), pagas = c.itens.filter(x => x.paga >= 0);
+  const linha = ({ conta: [chave, nome, valor, , d], paga }) => `<div class="linha"><button class="abre" data-conta="${esc(chave)}">${esc(nome)}<small${paga < 0 && d < dHoje ? ' class="vermelho"' : ''}>${reais(valor)}, ${paga < 0 && d < dHoje ? 'venceu' : 'vence'} dia ${d}</small></button>${
+    paga < 0 ? `<button class="pagar" data-pagar="${esc(chave)}" aria-label="Paguei: ${esc(nome)}">Paguei</button>` : `<button class="paga" data-gasto="${paga}" aria-label="${esc(nome)} paga. Tocar para mudar">✓ ${reais(e.meses[mes].gastos[paga][3])}</button>`}</div>`;
+  return `<h2>${c.falta ? 'Falta pagar' : 'Contas fixas'}${c.falta ? `<small>${reais(c.falta)}</small>` : ''}</h2>
+    ${c.itens.length ? c.falta ? r.salario && r.sobra >= c.falta ? `<p class="nota">Depois delas, restam ${reais(r.sobra - c.falta)}.</p>` : '' : '<p class="nota">Tudo pago neste mês.</p>' : '<p class="nota">Aluguel, internet, escola: cadastre uma vez e, todo mês, é só tocar em Paguei.</p>'}
+    <div class="grupo">${c.itens.filter(x => x.paga < 0).map(linha).join('')}
+    ${pagas.length ? `<details><summary>Já pagas (${pagas.length})</summary>${pagas.map(linha).join('')}</details>` : ''}
+    <button class="mais" data-acao="conta">Nova conta fixa</button></div>`;
+}
+
+const nomeDia = d => {
+  if (!d) return 'Sem data';
+  const [a, m, n] = d.split('-').map(Number), distancia = Math.round((new Date(...hoje().split('-').map((x, i) => i === 1 ? x - 1 : Number(x))) - new Date(a, m - 1, n)) / 864e5);
+  return distancia === 0 ? 'Hoje' : distancia === 1 ? 'Ontem' : `${SEMANA[new Date(a, m - 1, n).getDay()]}, ${m === mes + 1 ? n : dia(d)}`;
+};
+function listaDeGastos(e, r) {
+  const dias = porDia(e.meses[mes].gastos, filtro), gente = pessoas(e), total = filtro ? (r.categorias.find(c => c[0] === filtro) || [0, 0])[1] : 0;
+  return `${filtro ? `<h2>Gastos em ${esc(filtro)}<small>${reais(total)}</small></h2>${r.salario ? `<p class="nota">${pct(total, r.salario)} do salário.</p>` : ''}<button class="acao leve" data-filtro="">Ver todos os gastos</button>` : ''}
+    ${dias.length ? '' : `<p class="nota">Nenhum gasto ${filtro ? `em ${esc(filtro)}` : `em ${nomeMes(mes)}`}. Anote na tela Gastar.</p>`}
+    ${dias.map(([d, soma, itens]) => `<h2>${nomeDia(d)}<small>${reais(soma)}</small></h2><div class="grupo">${itens.map(([g, i]) => `<button class="linha gasto" data-gasto="${i}"><i aria-hidden="true">${icone(g[2])}</i><span>${esc(g[1] || g[2] || 'Sem nome')}${g[1] ? `<small>${esc(g[2] || 'Sem categoria')}</small>` : ''}</span><strong>${reais(g[3])}</strong>${bolinha(g[4], gente[g[4]])}</button>`).join('')}</div>`).join('')}
+    ${dias.length ? '<p class="nota">Toque em um gasto para repetir, mudar ou apagar.</p>' : ''}`;
 }
 
 const TELAS = {
@@ -192,60 +237,58 @@ const TELAS = {
     <div class="cats">${app.estado.categorias.map(c => `<button data-cat="${esc(c)}"><b aria-hidden="true">${icone(c)}</b>${esc(c)}</button>`).join('')}</div></div>`,
 
   mes: () => {
-    const e = visto(), r = resumo(e, mes), s = r.salario, meta = Math.round(s * e.meta);
-    const recado = r.sobra < 0 ? ['ruim', 'Os gastos e investimentos passaram do salário.'] : r.gastos > s * .8 ? ['ruim', 'Cuidado: os gastos já passaram de 80% do salário.'] : ['', 'Tudo certo: as contas cabem no salário.'];
-    const agora = mes === mesAtual(), fechou = !agora ? (mes < mesAtual() ? fechamento(e, mes) : '') : new Date().getDate() <= 10 ? fechamento(e, mes - 1) : '';
-    const lista = r.lista.map((x, i) => [x, i]).filter(([x]) => !filtro || (x.gasto[2] || 'Sem categoria') === filtro);
-    return `${app.estado.ano || enviando ? '' : '<div class="recado ruim">Falta colar o código novo na planilha e publicar a Nova versão.</div>'}${fechou}
-      ${s ? `<div class="recado ${recado[0]}">${recado[1]}</div>` : ''}
-      ${s && agora ? `<p class="nota">Na régua lá em cima, branco é o que vocês gastaram e verde é o que investiram. Se o branco passou da linha amarela de hoje, o dinheiro está indo rápido demais.${e.contas.length ? ' A linha já conta as contas fixas e as parcelas.' : ''}</p>` : ''}
-      <h2>A conta do mês</h2>
-      <button class="linha conta" data-acao="salario"><span><b class="sinal"></b>Salário<small>De vocês dois, somado. Toque para somar ou corrigir</small></span><strong>${reais(s)}</strong></button>
-      <div class="linha conta"><span><b class="sinal">−</b>Gastos<small>${s ? pct(r.gastos, s) + ' do salário' : 'O que você pagou'}</small></span><strong>${reais(r.gastos)}</strong></div>
-      <div class="linha conta"><span><b class="sinal">−</b>Investido<small>${s ? pct(r.investido, s) + ' do salário' : 'O que você guardou'}</small></span><strong>${reais(r.investido)}</strong></div>
-      ${s ? `<div class="linha conta fim"><span><b class="sinal">=</b>${r.sobra < 0 ? 'Faltou' : 'Sobrou'}</span><strong${r.sobra < 0 ? ' class="vermelho"' : ''}>${reais(Math.abs(r.sobra))}</strong></div>` : ''}
+    const e = visto(), r = resumo(e, mes), s = r.salario, meta = Math.round(s * e.meta), agora = mes === mesAtual();
+    const aviso = !s ? '' : r.sobra < 0 ? 'Os gastos e o dinheiro guardado passaram do salário.' : r.gastos > s * .8 ? 'Cuidado: os gastos já passaram de 80% do salário.' : '';
+    const abas = `${app.estado.ano || enviando ? '' : '<div class="recado ruim">Falta colar o código novo na planilha e publicar a Nova versão.</div>'}
+      <div class="partes">${[['resumo', 'Resumo'], ['gastos', 'Gastos']].map(([k, n]) => `<button data-parte="${k}" aria-pressed="${parte === k}">${n}</button>`).join('')}</div>`;
+    if (parte === 'gastos') return abas + listaDeGastos(e, r);
+    const fechou = !agora ? (mes < mesAtual() ? fechamento(e, mes) : '') : new Date().getDate() <= 10 ? fechamento(e, mes - 1) : '';
+    const cats = todas || r.categorias.length <= 4 ? r.categorias : r.categorias.slice(0, 3), gente = pessoas(e);
+    return `${abas}${aviso ? `<div class="recado ruim">${aviso}</div>` : ''}${fechou}
       ${agora ? contasFixas(e, r) : ''}
-      ${meta ? `<h2>Meta: investir ${pct(e.meta, 1)} do salário</h2><div class="medidor"><i style="width:${Math.min(100, r.investido / meta * 100)}%"></i></div>
-        <p class="nota">${r.faltaMeta ? `Faltam ${reais(r.faltaMeta)} para chegar a ${reais(meta)}.` : `Meta batida: você investiu ${reais(r.investido)}, e a meta era ${reais(meta)}.`}</p>` : ''}
-      ${r.categorias.length ? '<h2>Para onde foi o dinheiro</h2><p class="nota">Toque em uma categoria para ver as compras.</p>' + r.categorias.map(([c, v]) => `<button class="toca" data-filtro="${esc(c)}">${barra(`${icone(c)} ${esc(c)}`, v, r.categorias[0][1], `${pct(v, s || r.gastos)} ${s ? 'do salário' : 'dos gastos'}`)}</button>`).join('') : ''}
-      ${r.pessoas.length ? '<h2>Quem gastou</h2>' + r.pessoas.map(([p, v]) => barra(esc(p), v, r.pessoas[0][1], `${pct(v, r.gastos)} dos gastos`)).join('') : ''}
-      <h2 id="lista">${filtro ? `Gastos em ${esc(filtro)}` : 'Lista de gastos'}</h2>${filtro ? '<button class="acao leve" data-filtro="">Ver todos os gastos</button>' : ''}<p class="nota">${r.lista.length ? 'Toque em um gasto para repetir, mudar ou apagar.' : `Nenhum gasto em ${MESES[mes].toLowerCase()}. Anote o primeiro na tela Gastar.`}</p>
-      ${lista.map(([{ gasto: g, resta }, i]) => `<button class="linha" data-gasto="${i}"><span>${icone(g[2])} ${esc(g[1] || g[2] || 'Sem nome')}<small>${dia(g[0])}, ${esc(g[2] || 'sem categoria')}${g[4] ? `, ${esc(g[4])}` : ''}</small></span><strong>${reais(g[3])}${s ? `<small>resta ${reais(resta)}</small>` : ''}</strong></button>`).reverse().join('')}`;
+      ${r.categorias.length ? `<h2>Para onde foi o dinheiro</h2><div class="grupo">${cats.map(([c, v]) => `<button class="toca" data-filtro="${esc(c)}"><i aria-hidden="true">${icone(c)}</i>${barra(esc(c), v, r.categorias[0][1])}</button>`).join('')}
+        ${r.categorias.length > 4 ? `<button class="mais" data-acao="todas">${todas ? 'Ver só as maiores' : `Ver as ${r.categorias.length} categorias`}</button>` : ''}</div>`
+        : `<p class="nota">Nenhum gasto em ${nomeMes(mes)}. Anote o primeiro na tela Gastar.</p>`}
+      ${r.pessoas.length ? `<h2>Quem gastou</h2><div class="grupo">${r.pessoas.map(([p, v]) => `<div class="toca">${bolinha(p, gente[p])}${barra(`${esc(p)}, ${pct(v, r.gastos)}`, v, r.pessoas[0][1], gente[p] ? gente[p].cor : 'var(--suave)')}</div>`).join('')}</div>` : ''}
+      ${meta ? `<h2>Meta: guardar ${pct(e.meta, 1)} do salário</h2><div class="grupo folga"><div class="medidor"><i style="width:${Math.min(100, r.investido / meta * 100)}%"></i></div>
+        <p class="nota">${r.faltaMeta ? `Faltam ${reais(r.faltaMeta)} para chegar a ${reais(meta)}.` : `Meta batida: vocês guardaram ${reais(r.investido)}, e a meta era ${reais(meta)}.`}</p></div>` : ''}
+      ${s && agora ? `<details class="ajuda"><summary>Como ler a régua lá de cima</summary><p class="nota">Branco é o que vocês gastaram e verde é o que guardaram. Se o branco passou da linha amarela de hoje, o dinheiro está indo rápido demais.${e.contas.length ? ' A linha já conta as contas fixas e as parcelas.' : ''}</p></details>` : ''}`;
   },
 
   ano: () => {
     const e = visto(), rs = MESES.map((_, i) => resumo(e, i)).map(r => r.salario ? r : { ...r, sobra: 0 }), campos = ['salario', 'gastos', 'investido', 'sobra'];
     const celulas = r => campos.map(k => `<td${r[k] < 0 ? ' class="vermelho"' : ''}>${r[k] ? inteiro(r[k]) : '–'}</td>`).join('');
     const total = Object.fromEntries(campos.map(k => [k, rs.reduce((t, r) => t + r[k], 0)]));
-    const grafico = colunas([['Gastos', '--gasto', rs.map(r => r.gastos)], ['Investido', '--investe', rs.map(r => r.investido)]],
+    const grafico = colunas([['Gastos', '--gasto', rs.map(r => r.gastos)], ['Guardado', '--investe', rs.map(r => r.investido)]],
       i => rs[i].salario ? `${rs[i].sobra < 0 ? 'faltou' : 'sobrou'} ${reais(Math.abs(rs[i].sobra))}` : 'sem salário anotado');
-    return `<h2>Para onde vai o salário</h2><p class="nota">${grafico ? 'Toque em um mês para ver os números.' : 'O gráfico aparece quando você anotar o primeiro gasto.'}</p>${grafico}
-      <h2>Mês a mês</h2><p class="nota">Em reais, sem os centavos.</p>
-      <table><thead><tr><th scope="col">Mês</th><th scope="col">Salário</th><th scope="col">Gastos</th><th scope="col">Investido</th><th scope="col">Sobrou</th></tr></thead>
-      <tbody>${rs.map((r, i) => `<tr><th scope="row">${MESES[i].slice(0, 3)}</th>${celulas(r)}</tr>`).join('')}</tbody>
-      <tfoot><tr><th scope="row">Total</th>${celulas(total)}</tr></tfoot></table>
+    const [de, ate] = comMovimento(rs.map(r => r.salario + r.gastos + r.investido));
+    return `<h2>Para onde vai o salário</h2><p class="nota">${grafico ? 'Toque em um mês para ver os números.' : 'O gráfico aparece quando você anotar o primeiro gasto.'}</p>${grafico ? `<div class="grupo folga">${grafico}</div>` : ''}
+      <h2>Mês a mês</h2><p class="nota">Em reais, sem os centavos.${de ? ` Começa em ${nomeMes(de)}, o primeiro mês com anotação.` : ''}</p>
+      <div class="grupo"><table><thead><tr><th scope="col">Mês</th><th scope="col">Salário</th><th scope="col">Gastos</th><th scope="col">Guardado</th><th scope="col">Sobrou</th></tr></thead>
+      <tbody>${rs.map((r, i) => i < de || i > ate ? '' : `<tr><th scope="row">${MESES[i].slice(0, 3)}</th>${celulas(r)}</tr>`).join('')}</tbody>
+      <tfoot><tr><th scope="row">Total</th>${celulas(total)}</tr></tfoot></table></div>
       ${e.guardado.length || e.dezembro ? `<p class="nota" style="margin-top:14px">Os meses de ${e.ano - 1} estão na planilha “Gastos ${e.ano - 1}”, no Google Drive.</p>` : ''}
       <button class="acao leve" data-tela="ligar" style="margin-top:28px">Ligação com a planilha</button>`;
   },
 
   investir: () => {
-    const e = visto(), r = rendimento(e), agora = r[mesAtual()], fim = r[11];
+    const e = visto(), r = rendimento(e), fim = r[11];
     const itens = e.meses.flatMap((m, k) => m.investimentos.map((x, i) => [x, k, i])).reverse();
-    const sonhos = completarSonhos(e, mesAtual()), porMes = ritmo(e, mesAtual()), cartoes = lista => lista.map((s, i) => cartaoSonho(s, porMes, !i)).join('');
-    const juntando = sonhos.filter(x => !x.sonho[4]), comprados = sonhos.filter(x => x.sonho[4]);
-    return `<div class="dupla"><button class="acao" data-acao="investir">Guardar dinheiro</button><button class="acao leve" data-acao="sonho">Novo sonho</button></div>
-      <h2>Nossos sonhos</h2><p class="nota">${juntando.length ? 'Cada valor guardado vai colorindo as fotos, começando pelos essenciais.' + (porMes && juntando.some(x => x.falta) ? ` O ritmo de vocês é de ${reais(porMes)} por mês, sem contar os juros.` : '') : 'Cadastre algo que vocês querem: uma viagem, a geladeira nova, a entrada da casa.'}</p>
-      ${cartoes(juntando)}${comprados.length ? `<h2>Já conquistamos</h2>${cartoes(comprados)}` : ''}
-      <h2>Quanto já rendeu</h2>
-      <div class="linha conta"><span><b class="sinal"></b>Você colocou</span><strong>${reais(agora.investido)}</strong></div>
-      <div class="linha conta"><span><b class="sinal">+</b>Juros até agora</span><strong>${reais(agora.juros)}</strong></div>
-      <div class="linha conta fim"><span><b class="sinal">=</b>Vale hoje</span><strong>${reais(agora.saldo)}</strong></div>
-      ${fim.saldo ? `<h2>Até o fim do ano</h2><p class="nota">Sem resgatar nada, você chega a dezembro com ${reais(fim.saldo)}. Toque em um mês para ver os números.</p>`
-        + colunas([['Você colocou', '--investe', r.map(x => x.investido)], ['Juros', '--juros', r.map(x => x.juros)]], i => reais(r[i].saldo)) : ''}
+    const sonhos = completarSonhos(e, mesAtual()), porMes = ritmo(e, mesAtual());
+    const juntando = sonhos.filter(x => !x.sonho[4]), comprados = sonhos.filter(x => x.sonho[4]), grande = juntando.find(x => x.falta) || juntando[0], outros = juntando.filter(x => x !== grande);
+    const linhas = lista => `<div class="grupo">${lista.map(s => sonhoLinha(s, porMes)).join('')}</div>`;
+    return `${grande ? `<h2>${grande.falta ? 'O próximo sonho' : 'Sonho completo'}</h2>${sonhoGrande(grande, porMes)}` : '<h2>Nossos sonhos</h2><p class="nota">Cadastrem algo que vocês querem: uma viagem, a geladeira nova, a entrada da casa. A foto vai ganhando cor conforme vocês guardam.</p>'}
+      <div class="dupla"><button class="acao" data-acao="investir">Guardar dinheiro</button><button class="acao leve" data-acao="sonho">Novo sonho</button></div>
+      ${outros.length ? `<h2>Os outros sonhos</h2>${linhas(outros)}` : ''}
+      ${porMes && juntando.some(x => x.falta) ? `<p class="nota">O ritmo de vocês é de ${reais(porMes)} por mês, sem contar os juros. O dinheiro completa primeiro os essenciais.</p>` : ''}
+      ${comprados.length ? `<h2>Já conquistamos</h2>${linhas(comprados)}` : ''}
+      ${fim.saldo ? `<h2>Até o fim do ano</h2><p class="nota">Sem resgatar nada, vocês chegam a dezembro com ${reais(fim.saldo)}. Toque em um mês para ver os números.</p><div class="grupo folga">${
+        colunas([['Vocês colocaram', '--investe', r.map(x => x.investido)], ['Juros', '--juros', r.map(x => x.juros)]], i => reais(r[i].saldo))}</div>` : ''}
       <h2>Dinheiro guardado</h2>
-      ${itens.map(([x, k, i]) => `<button class="linha" data-investimento="${k}-${i}"><span>${esc(x[1] || 'Sem nome')}<small>${dia(x[0])}, ${x[3].toLocaleString('pt-BR')}% ao ano</small></span><strong>${reais(x[2])}<small>rende ${reais(rendePorMes(x))} por mês</small></strong></button>`).join('') || '<p class="nota">Nada guardado neste ano ainda.</p>'}
-      ${e.guardado.map(([onde, , vale, taxa]) => `<div class="linha"><span>${esc(onde || 'Sem nome')}<small>Guardado até o fim de ${e.ano - 1}, ${taxa.toLocaleString('pt-BR')}% ao ano</small></span><strong>${reais(vale)}</strong></div>`).join('')}
-      <p class="nota" style="margin-top:14px">É uma estimativa com juros sobre juros. Não desconta imposto nem taxas, e cada valor começa a render no mês seguinte.</p>`;
+      ${itens.length ? '' : '<p class="nota">Nada guardado neste ano ainda.</p>'}
+      ${itens.length || e.guardado.length ? `<div class="grupo">${itens.map(([x, k, i]) => `<button class="linha" data-investimento="${k}-${i}"><span>${esc(x[1] || 'Sem nome')}<small>${dia(x[0])}, ${x[3].toLocaleString('pt-BR')}% ao ano</small></span><strong>${reais(x[2])}<small>rende ${reais(rendePorMes(x))} por mês</small></strong></button>`).join('')}
+      ${e.guardado.map(([onde, , vale, taxa]) => `<div class="linha"><span>${esc(onde || 'Sem nome')}<small>Guardado até o fim de ${e.ano - 1}, ${taxa.toLocaleString('pt-BR')}% ao ano</small></span><strong>${reais(vale)}</strong></div>`).join('')}</div>` : ''}
+      <p class="nota">Os juros são uma estimativa, com juros sobre juros. Não desconta imposto nem taxas, e cada valor começa a render no mês seguinte.</p>`;
   },
 };
 
@@ -259,6 +302,24 @@ function desenhar() {
   $('#tela').innerHTML = TELAS[tela]();
   mostrarValor();
   document.querySelectorAll('#abas button').forEach(b => b.dataset.tela === tela ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  festejar();
+}
+
+// Sonho que acabou de completar: uma comemoração em cada celular. A primeira vez só anota os que já estavam completos.
+function festejar() {
+  if (!app.estado || !app.nome) return;
+  const sonhos = completarSonhos(visto(), mesAtual()).filter(s => !s.falta), chaves = sonhos.map(s => s.sonho[0]), antes = app.completos;
+  const novo = antes && sonhos.find(s => !s.sonho[4] && !antes.includes(s.sonho[0]));
+  if (novo && (digitado || $('#janela').open)) return; // não interrompe quem está anotando: fica para a próxima vez
+  if (String(antes) !== String(chaves) && !guardar({ completos: chaves })) return;
+  if (!novo) return;
+  const j = $('#janela'), [, nome, valor] = novo.sonho;
+  j.innerHTML = `<div class="festa" aria-hidden="true">${Array.from({ length: 28 }, (_, i) => `<i style="left:${Math.random() * 100}%;animation-delay:${Math.random() * 700}ms;background:${['#2f8bff', '#5b2be0', '#ffd23f', '#1a8f5f'][i % 4]}"></i>`).join('')}</div>
+    <h2>Vocês conseguiram!</h2><span class="moldura">${foto(novo.sonho, 100)}</span><p class="festejo"><b>${esc(nome)}</b> já tem os ${reais(valor)} completos.</p>
+    <p class="nota">Os juros são uma estimativa. Confiram o saldo antes de comprar.</p><button class="acao">Ver nosso futuro</button>`;
+  j.querySelector('.acao').onclick = () => { j.close(); tela = 'investir'; desenhar(); $('#tela').scrollTop = 0; };
+  $('#toast').hidden = true;
+  j.showModal();
 }
 
 // ---------- ações ----------
@@ -471,9 +532,11 @@ document.addEventListener('click', ev => {
     mostrarValor();
     $('#toast').hidden = true; // não cobrir as categorias no próximo lançamento
   } else if (d.cat) anotar(d.cat);
-  else if (d.tela) { tela = d.tela; filtro = ''; mes = marcado = mesAtual(); desenhar(); $('#tela').scrollTop = 0; }
+  else if (d.tela) { tela = d.tela; filtro = ''; parte = 'resumo'; todas = false; mes = marcado = mesAtual(); desenhar(); $('#tela').scrollTop = 0; }
   else if (d.ir) { mes += Number(d.ir); filtro = ''; desenhar(); }
-  else if (d.filtro !== undefined) { filtro = d.filtro; desenhar(); $('#lista').scrollIntoView({ block: 'start' }); }
+  else if (d.filtro !== undefined) { filtro = d.filtro; parte = 'gastos'; desenhar(); $('#tela').scrollTop = 0; }
+  else if (d.parte) { parte = d.parte; filtro = ''; desenhar(); $('#tela').scrollTop = 0; }
+  else if (d.acao === 'todas') { todas = !todas; desenhar(); }
   else if (d.marcar) { marcado = Number(d.marcar); desenhar(); $(`[data-marcar="${marcado}"]`).focus({ preventScroll: true }); }
   else if (d.gasto) abrirGasto(Number(d.gasto));
   else if (d.investimento) abrirInvestimento(...d.investimento.split('-').map(Number));
@@ -490,13 +553,24 @@ document.addEventListener('click', ev => {
 document.addEventListener('submit', ev => { if (ev.target.id === 'ligar') { ev.preventDefault(); ligar(ev.target); } });
 document.addEventListener('input', ev => { if (ev.target.id === 'desc') descricao = ev.target.value; if (ev.target.id === 'vezes') vezes = Number(ev.target.value); });
 document.addEventListener('keydown', ev => { if (ev.target.id === 'desc' && ev.key === 'Enter') ev.target.blur(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) sincronizar(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { letra(); sincronizar(); } });
 addEventListener('online', sincronizar);
+
+// O texto acompanha o tamanho de letra escolhido no iPhone, até onde as telas aguentam.
+function letra() {
+  const raiz = document.documentElement;
+  if (!CSS.supports('font', '-apple-system-body')) return;
+  raiz.style.font = '-apple-system-body';
+  const tamanho = parseFloat(getComputedStyle(raiz).fontSize);
+  raiz.style.font = '';
+  raiz.style.fontSize = Math.min(23, Math.max(15, tamanho)) + 'px';
+}
 
 if (app.estado) { // esquece fotos que não são mais de nenhum sonho
   const usadas = new Set(visto().sonhos.map(s => s[5]));
   guardar({ fotos: Object.fromEntries(Object.entries(app.fotos).filter(([k]) => usadas.has(k))) });
 }
+letra();
 desenhar();
 sincronizar();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
