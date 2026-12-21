@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meus gastos</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Meus gastos">
+<link rel="apple-touch-icon" href="icone.png">
+<link rel="icon" href="icone.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header id="topo"></header>
+<main id="tela"></main>
+<nav id="abas" aria-label="Telas">
+  <button data-tela="gastar"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Gastar</button>
+  <button data-tela="mes"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h8"/></svg>Mês</button>
+  <button data-tela="ano"><svg viewBox="0 0 24 24"><path d="M6 19v-6M12 19V5M18 19v-9"/></svg>Ano</button>
+  <button data-tela="investir"><svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.300a4.300 4.300 0 0 1 7.500 2.700c0 5.400-7.500 10-7.500 10z"/></svg>Nosso futuro</button>
+</nav>
+<div id="toast" role="status" hidden></div>
+<dialog id="janela"></dialog>
+<script src="contas.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

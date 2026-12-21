@@ -1,0 +1,1 @@
+{ "name": "Meus gastos", "short_name": "Meus gastos", "lang": "pt-BR", "start_url": "./", "display": "standalone", "background_color": "#4f369c", "theme_color": "#4f369c", "icons": [{ "src": "icone.png", "sizes": "512x512", "type": "image/png" }] }
