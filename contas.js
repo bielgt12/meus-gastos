@@ -1,30 +1,70 @@
 // Contas do app, iguais às da planilha. Dinheiro em centavos; mês de 0 (Jan) a 11 (Dez).
 // gasto = [data, texto, categoria, centavos, quem gastou]; investimento = [data, onde, centavos, juros % ao ano]
+// conta fixa = [chave, nome, centavos, categoria, dia]; guardado (anos anteriores) = [onde, quanto colocou, quanto vale, juros % ao ano]
 const LISTA = { gasto: 'gastos', investimento: 'investimentos' };
+const PARCELA = /^(.*) \((\d+)\/(\d+)\)$/; // "Geladeira (2/5)"
+const nomeIgual = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const soma = (lista, i) => lista.reduce((t, x) => t + x[i], 0);
+const copiar = m => ({ ...m, gastos: [...m.gastos], investimentos: [...m.investimentos] });
+const anoDe = (op, padrao) => op.ano || Number(((op.novo || op.antes || [''])[0] || '').slice(0, 4)) || padrao;
 
 // Planilha como ela vai ficar depois que o que está na fila for enviado.
 function comFila(estado, fila) {
-  const meses = estado.meses.map(m => ({ ...m, gastos: [...m.gastos], investimentos: [...m.investimentos] }));
-  const sonhos = [...estado.sonhos];
+  const meses = estado.meses.map(copiar), dezembro = estado.dezembro && copiar(estado.dezembro);
+  const sonhos = [...estado.sonhos], contas = [...estado.contas], depois = [...estado.depois], guardado = estado.guardado.map(g => [...g]);
   for (const op of fila) {
-    if (op.tipo === 'sonho') {
-      const i = sonhos.findIndex(s => s[0] === op.chave);
-      sonhos.splice(i < 0 ? sonhos.length : i, i < 0 ? 0 : 1, ...(op.novo ? [[op.chave, ...op.novo]] : []));
+    if (op.tipo === 'sonho' || op.tipo === 'conta') {
+      const lista = op.tipo === 'sonho' ? sonhos : contas, i = lista.findIndex(s => s[0] === op.chave);
+      lista.splice(i < 0 ? lista.length : i, i < 0 ? 0 : 1, ...(op.novo ? [[op.chave, ...op.novo]] : []));
       continue;
     }
-    if (op.tipo === 'salario') { meses[op.mes].salario = op.valor ?? meses[op.mes].salario + op.soma; continue; }
-    const lista = meses[op.mes][LISTA[op.tipo]];
-    if (!op.antes) { lista.push(op.novo); continue; }
-    const i = lista.findIndex(x => JSON.stringify(x) === JSON.stringify(op.antes));
-    if (i >= 0) lista.splice(i, 1, ...(op.novo ? [op.novo] : []));
+    const ano = anoDe(op, estado.ano), passado = ano === estado.ano - 1 && op.mes === 11;
+    const m = ano === estado.ano ? meses[op.mes] : passado ? dezembro : null;
+    if (op.tipo === 'salario') { if (m) m.salario = op.valor ?? m.salario + op.soma; continue; }
+    const lista = m ? m[LISTA[op.tipo]] : ano > estado.ano && op.tipo === 'gasto' ? depois : null;
+    if (!lista) continue; // outro ano: vai para a planilha, mas não aparece aqui
+    if (op.antes) {
+      const i = lista.findIndex(x => JSON.stringify(x) === JSON.stringify(op.antes));
+      if (i < 0) continue;
+      lista.splice(i, 1, ...(op.novo ? [op.novo] : []));
+    } else {
+      if (op.unico && lista.some(g => nomeIgual(g[1], op.novo[1]))) continue;
+      lista.push(op.novo);
+    }
+    if (passado && op.tipo === 'investimento') for (const [x, sinal] of [[op.antes, -1], [op.novo, 1]]) if (x) {
+      let g = guardado.find(y => y[0] === x[1] && y[3] === x[3]);
+      if (!g) guardado.push(g = [x[1], 0, 0, x[3]]);
+      g[1] += sinal * x[2]; g[2] += sinal * x[2];
+    }
   }
-  return { ...estado, meses, sonhos };
+  return { ...estado, meses, sonhos, contas, depois, dezembro, guardado: guardado.filter(g => g[2] > 0) };
 }
 
+// ---------- virada do ano, igual à da planilha: assim o app abre certo em 1º de janeiro mesmo sem internet ----------
+function guardadoNoFim(estado) {
+  const grupos = {};
+  const somar = (onde, posto, saldo, taxa) => {
+    const g = grupos[JSON.stringify([onde, taxa])] ??= [onde, 0, 0, taxa];
+    g[1] += posto; g[2] += saldo;
+  };
+  for (const [onde, posto, saldo, taxa] of estado.guardado) somar(onde, posto, saldo * (1 + taxa / 100), taxa);
+  estado.meses.forEach((m, j) => m.investimentos.forEach(([, onde, valor, taxa]) => somar(onde, valor, valor * (1 + taxa / 100) ** ((11 - j) / 12), taxa)));
+  return Object.values(grupos).map(([onde, posto, saldo, taxa]) => [onde, posto, Math.round(saldo), taxa]);
+}
+function virarAno(estado, ano) {
+  while (estado.ano < ano) {
+    const novo = estado.ano + 1, meses = estado.meses.map(() => ({ salario: 0, gastos: [], investimentos: [] })), depois = [];
+    for (const g of estado.depois) (Number(g[0].slice(0, 4)) === novo ? meses[Number(g[0].slice(5, 7)) - 1].gastos : depois).push(g);
+    estado = { ...estado, ano: novo, guardado: guardadoNoFim(estado), meses, depois, dezembro: estado.meses[11] };
+  }
+  return estado;
+}
+
+// ---------- mês ---------- (mês -1 = dezembro do ano passado)
 function resumo(estado, mes) {
-  const m = estado.meses[mes], porCategoria = {}, porPessoa = {};
+  const m = mes < 0 ? estado.dezembro : estado.meses[mes], porCategoria = {}, porPessoa = {};
   let gastos = 0;
-  const investido = m.investimentos.reduce((t, i) => t + i[2], 0);
+  const investido = soma(m.investimentos, 2);
   const lista = m.gastos.map(g => {
     gastos += g[3];
     const cat = g[2] || 'Sem categoria';
@@ -41,26 +81,72 @@ function resumo(estado, mes) {
   };
 }
 
-// Juros sobre juros: cada investimento começa a render no mês seguinte.
+// Uma conta está paga quando o mês tem um gasto com o nome dela. As parcelas também são compromisso certo.
+function contasDoMes(estado, mes) {
+  const gastos = estado.meses[mes].gastos;
+  const itens = [...estado.contas].sort((a, b) => a[4] - b[4]).map(conta => ({ conta, paga: gastos.findIndex(g => nomeIgual(g[1], conta[1])) }));
+  const certos = gastos.filter((g, i) => PARCELA.test(g[1]) || itens.some(x => x.paga === i));
+  return { itens, pagas: soma(certos, 3), falta: soma(itens.filter(x => x.paga < 0).map(x => x.conta), 2) };
+}
+
+// A categoria que mais mudou em relação ao mês anterior: [nome, diferença], ou nada se não der para comparar.
+function maiorMudanca(estado, mes) {
+  const antes = mes > 0 ? estado.meses[mes - 1] : mes === 0 ? estado.dezembro : null;
+  if (!antes || !antes.gastos.length) return null;
+  const a = Object.fromEntries(resumo(estado, mes - 1).categorias), b = Object.fromEntries(resumo(estado, mes).categorias);
+  return Object.keys({ ...a, ...b }).map(c => [c, (b[c] || 0) - (a[c] || 0)]).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]))[0] || null;
+}
+
+// ---------- parcelas ----------
+// Os centavos que sobram da divisão vão na primeira.
+const parcelar = (total, vezes) => Array.from({ length: vezes }, (_, i) => Math.floor(total / vezes) + (i ? 0 : total % vezes));
+// Mesmo dia, n meses depois; dia 31 vira o último dia nos meses mais curtos.
+function somaMes(data, n) {
+  const [a, m, d] = data.split('-').map(Number), ultimo = new Date(a, m + n, 0);
+  return `${ultimo.getFullYear()}-${String(ultimo.getMonth() + 1).padStart(2, '0')}-${String(Math.min(d, ultimo.getDate())).padStart(2, '0')}`;
+}
+// Esta parcela e as próximas da mesma compra: mesmo nome, categoria e pessoa, cada uma no mês que lhe cabe.
+function parcelasDaqui(estado, gasto) {
+  const [, nome, n, total] = gasto[1].match(PARCELA), todas = [...estado.meses.flatMap(m => m.gastos), ...estado.depois], achadas = [gasto];
+  for (let k = Number(n) + 1; k <= Number(total); k++) {
+    const mes = somaMes(gasto[0].slice(0, 8) + '01', k - n).slice(0, 7);
+    const g = todas.find(x => x[1] === `${nome} (${k}/${total})` && x[2] === gasto[2] && x[4] === gasto[4] && x[0].slice(0, 7) === mes && Math.abs(x[3] - gasto[3]) < Number(total));
+    if (g) achadas.push(g);
+  }
+  return achadas;
+}
+
+// ---------- nosso futuro ----------
+// Juros sobre juros: cada investimento começa a render no mês seguinte. O que veio dos anos anteriores já rende em janeiro.
 function rendimento(estado) {
-  let investido = 0;
+  let investido = soma(estado.guardado, 1);
   return estado.meses.map((m, k) => {
-    investido += m.investimentos.reduce((t, i) => t + i[2], 0);
+    investido += soma(m.investimentos, 2);
     let saldo = 0;
+    for (const g of estado.guardado) saldo += g[2] * (1 + g[3] / 100) ** ((k + 1) / 12);
     for (let j = 0; j <= k; j++) for (const i of estado.meses[j].investimentos) saldo += i[2] * (1 + i[3] / 100) ** ((k - j) / 12);
     return { investido, juros: saldo - investido, saldo };
   });
 }
 
 // O dinheiro investido completa os sonhos em ordem: o que já foi comprado, depois os essenciais, e assim por diante.
-// sonho = [chave, nome, centavos, prioridade 0 a 2, já comprado, chave da foto]
+// sonho = [chave, nome, centavos, prioridade 0 a 2, já comprado, chave da foto]. "ate" = quanto falta juntar até completar este, com os da frente.
 function completarSonhos(estado, mes) {
-  let livre = Math.round(rendimento(estado)[mes].saldo);
+  let livre = Math.round(rendimento(estado)[mes].saldo), ate = 0;
   const ordem = [...estado.sonhos].sort((a, b) => b[4] - a[4] || a[3] - b[3]);
   return ordem.map(sonho => {
-    const tem = Math.min(sonho[2], livre);
+    const tem = Math.min(sonho[2], livre), falta = sonho[2] - tem;
     livre -= tem;
-    return { sonho, tem, falta: sonho[2] - tem };
+    if (!sonho[4]) ate += falta;
+    return { sonho, tem, falta, ate };
   });
 }
 const rendePorMes = i => i[2] * ((1 + i[3] / 100) ** (1 / 12) - 1);
+
+// Quanto vocês guardam por mês: média dos últimos 3 meses fechados, desde o primeiro em que guardaram. Sem nenhum, vale o mês atual.
+function ritmo(estado, mes) {
+  const guardou = m => soma(m.investimentos, 2);
+  const fechados = [estado.dezembro, ...estado.meses.slice(0, mes)].filter(Boolean).map(guardou), inicio = fechados.findIndex(v => v > 0);
+  const base = inicio < 0 ? [guardou(estado.meses[mes])] : fechados.slice(inicio).slice(-3);
+  return Math.round(base.reduce((t, v) => t + v, 0) / base.length);
+}
