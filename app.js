@@ -14,7 +14,7 @@ const mesAtual = () => new Date().getMonth();
 const dia = d => d ? `${d.slice(8)}/${d.slice(5, 7)}` : 'sem data';
 
 // ---------- guardado no iPhone: a ligação, a última planilha vista e a fila do que falta enviar ----------
-let app = { url: '', codigo: '', estado: null, fila: [], fotos: {} };
+let app = { nome: '', url: '', codigo: '', estado: null, fila: [], fotos: {} };
 try { app = { ...app, ...JSON.parse(localStorage.getItem(CHAVE) || '{}') }; } catch { /* sem dados legíveis: pede a ligação de novo */ }
 let tela = 'gastar', mes = mesAtual(), marcado = mesAtual(), digitado = 0, descricao = '', larguras = [0, 0];
 let enviando = null, situacao = ''; // situacao: '' | 'rede' | 'codigo' | 'falha'
@@ -87,7 +87,7 @@ function ligacao() {
 function topo() {
   const h = $('#topo');
   h.className = '';
-  $('#abas').hidden = !app.estado;
+  $('#abas').hidden = !app.estado || !app.nome;
   if (!app.estado) { h.innerHTML = '<div class="resta">Meus gastos</div>'; return; }
   const noMes = tela === 'mes', m = noMes ? mes : mesAtual();
   const nome = noMes
@@ -97,7 +97,7 @@ function topo() {
   if (tela === 'gastar' || noMes) {
     const r = resumo(visto(), m);
     if (!r.salario) {
-      corpo = `<div class="pergunta">Quanto você ganha em ${MESES[m].toLowerCase()}?</div><button class="acao clara" data-acao="salario">Colocar salário</button>`;
+      corpo = `<div class="pergunta">Quanto vocês ganham em ${MESES[m].toLowerCase()}?</div><button class="acao clara" data-acao="salario">Colocar meu salário</button>`;
     } else {
       if (r.sobra < 0) h.className = 'negativo';
       const base = Math.max(r.salario, r.gastos + r.investido);
@@ -145,11 +145,13 @@ const TELAS = {
   ligar: () => {
     const instalado = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     return `${instalado ? '' : '<div class="recado"><b>Primeiro, coloque o app na tela do iPhone.</b><br>No Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”. Abra pelo ícone e continue por lá.</div>'}
-      <h2>Ligar à sua planilha</h2><p class="nota">Só precisa fazer isto uma vez. O endereço vem do Apps Script. O código está no fim da aba “Como usar”.</p>
-      <form id="ligar"><label>Endereço do app da Web<input class="campo" name="url" type="url" autocomplete="off" autocapitalize="off" placeholder="https://script.google.com/…/exec" value="${esc(app.url)}"></label>
+      ${app.estado && !app.nome ? '<div class="recado"><b>Agora o app separa os gastos por pessoa.</b><br>Coloque o seu nome e toque em Ligar.</div>' : ''}
+      <h2>Ligar à planilha de vocês</h2><p class="nota">Só precisa fazer isto uma vez em cada celular. Os dois usam o mesmo endereço e o mesmo código.</p>
+      <form id="ligar"><label>Seu nome<input class="campo" name="nome" maxlength="30" autocomplete="given-name" placeholder="Para saber quem gastou" value="${esc(app.nome)}"></label>
+      <label>Endereço do app da Web<input class="campo" name="url" type="url" autocomplete="off" autocapitalize="off" placeholder="https://script.google.com/…/exec" value="${esc(app.url)}"></label>
       <label>Código do app<input class="campo" name="codigo" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(app.codigo)}"></label>
       <p class="erro" role="alert"></p><button class="acao">Ligar à planilha</button></form>
-      ${app.estado ? '<button class="acao leve" data-tela="gastar">Voltar</button>' : ''}`;
+      ${app.estado && app.nome ? '<button class="acao leve" data-tela="gastar">Voltar</button>' : ''}`;
   },
 
   gastar: () => `<div id="gastar"><div class="valor" id="valor" aria-live="polite"></div>
@@ -164,15 +166,16 @@ const TELAS = {
     return `${s ? `<div class="recado ${recado[0]}">${recado[1]}</div>` : ''}
       ${s && mes === mesAtual() ? '<p class="nota">Na régua lá em cima, branco é o que você gastou e verde é o que investiu. Se o branco passou da linha amarela de hoje, você está gastando rápido demais.</p>' : ''}
       <h2>A conta do mês</h2>
-      <button class="linha conta" data-acao="salario"><span><b class="sinal"></b>Salário<small>O que entrou. Toque para mudar</small></span><strong>${reais(s)}</strong></button>
+      <button class="linha conta" data-acao="salario"><span><b class="sinal"></b>Salário<small>De vocês dois, somado. Toque para somar ou corrigir</small></span><strong>${reais(s)}</strong></button>
       <div class="linha conta"><span><b class="sinal">−</b>Gastos<small>${s ? pct(r.gastos, s) + ' do salário' : 'O que você pagou'}</small></span><strong>${reais(r.gastos)}</strong></div>
       <div class="linha conta"><span><b class="sinal">−</b>Investido<small>${s ? pct(r.investido, s) + ' do salário' : 'O que você guardou'}</small></span><strong>${reais(r.investido)}</strong></div>
       <div class="linha conta fim"><span><b class="sinal">=</b>${r.sobra < 0 ? 'Faltou' : 'Sobrou'}</span><strong${r.sobra < 0 ? ' class="vermelho"' : ''}>${reais(Math.abs(r.sobra))}</strong></div>
       ${meta ? `<h2>Meta: investir ${pct(e.meta, 1)} do salário</h2><div class="medidor"><i style="width:${Math.min(100, r.investido / meta * 100)}%"></i></div>
         <p class="nota">${r.faltaMeta ? `Faltam ${reais(r.faltaMeta)} para chegar a ${reais(meta)}.` : `Meta batida: você investiu ${reais(r.investido)}, e a meta era ${reais(meta)}.`}</p>` : ''}
       ${r.categorias.length ? '<h2>Para onde foi o dinheiro</h2>' + r.categorias.map(([c, v]) => barra(`${icone(c)} ${esc(c)}`, v, r.categorias[0][1], `${pct(v, s || r.gastos)} ${s ? 'do salário' : 'dos gastos'}`)).join('') : ''}
+      ${r.pessoas.length ? '<h2>Quem gastou</h2>' + r.pessoas.map(([p, v]) => barra(esc(p), v, r.pessoas[0][1], `${pct(v, r.gastos)} dos gastos`)).join('') : ''}
       <h2>Lista de gastos</h2><p class="nota">${r.lista.length ? 'Toque em um gasto para mudar ou apagar.' : `Nenhum gasto em ${MESES[mes].toLowerCase()}. Anote o primeiro na tela Gastar.`}</p>
-      ${r.lista.map(({ gasto: g, resta }, i) => `<button class="linha" data-gasto="${i}"><span>${icone(g[2])} ${esc(g[1] || g[2] || 'Sem nome')}<small>${dia(g[0])}, ${esc(g[2] || 'sem categoria')}</small></span><strong>${reais(g[3])}${s ? `<small>resta ${reais(resta)}</small>` : ''}</strong></button>`).reverse().join('')}`;
+      ${r.lista.map(({ gasto: g, resta }, i) => `<button class="linha" data-gasto="${i}"><span>${icone(g[2])} ${esc(g[1] || g[2] || 'Sem nome')}<small>${dia(g[0])}, ${esc(g[2] || 'sem categoria')}${g[4] ? `, ${esc(g[4])}` : ''}</small></span><strong>${reais(g[3])}${s ? `<small>resta ${reais(resta)}</small>` : ''}</strong></button>`).reverse().join('')}`;
   },
 
   ano: () => {
@@ -214,7 +217,7 @@ function mostrarValor() {
   if (v) { v.textContent = reais(digitado); v.classList.toggle('zero', !digitado); }
 }
 function desenhar() {
-  if (!app.estado) tela = 'ligar';
+  if (!app.estado || !app.nome) tela = 'ligar';
   topo();
   $('#tela').innerHTML = TELAS[tela]();
   mostrarValor();
@@ -225,12 +228,13 @@ function desenhar() {
 function desfazer(op) {
   const aindaAqui = app.fila.some(o => o.id === op.id) && !(enviando && enviando.has(op.id));
   if (aindaAqui) guardar({ fila: app.fila.filter(o => o.id !== op.id) });
+  else if (op.tipo === 'salario') lancar({ tipo: 'salario', mes: op.mes, soma: -op.soma });
   else lancar({ tipo: op.tipo, mes: op.mes, chave: op.chave, antes: op.novo, novo: op.antes });
   desenhar();
 }
 function anotar(cat) {
   if (!digitado) return avisar('Digite o valor primeiro.');
-  const ops = lancar({ tipo: 'gasto', mes: mesAtual(), novo: [hoje(), descricao.trim(), cat, digitado] });
+  const ops = lancar({ tipo: 'gasto', mes: mesAtual(), novo: [hoje(), descricao.trim(), cat, digitado, app.nome] });
   if (!ops) return;
   digitado = 0; descricao = '';
   desenhar();
@@ -268,15 +272,24 @@ function abrir(titulo, campos, aoSalvar, apagar) {
   j.showModal();
 }
 function abrirSalario() {
-  const m = tela === 'mes' ? mes : mesAtual(), meses = visto().meses, atual = meses[m].salario, anterior = m ? meses[m - 1].salario : 0;
-  abrir(`Salário de ${MESES[m].toLowerCase()}`, [['valor', !atual && anterior ? 'Já coloquei o mesmo do mês passado' : 'Valor', 'dinheiro', atual || anterior]],
-    f => lancar({ tipo: 'salario', mes: m, valor: centavos(f.valor) }) ? '' : FALHOU);
+  const m = tela === 'mes' ? mes : mesAtual(), atual = visto().meses[m].salario, nome = `Salário de ${MESES[m].toLowerCase()}`;
+  abrir(nome, [['soma', atual ? `Quanto você recebeu (vai somar aos ${reais(atual)})` : 'Quanto você recebeu', 'dinheiro', 0],
+    ...(atual ? [['total', 'Ou corrija o total de vocês dois', 'dinheiro', atual]] : [])], f => {
+    const recebeu = centavos(f.soma), correcao = atual ? centavos(f.total) - atual : 0;
+    if (recebeu && correcao) return 'Preencha só um: o que você recebeu ou o total corrigido.';
+    if (!recebeu && !correcao) return 'Digite quanto você recebeu.';
+    const ops = lancar({ tipo: 'salario', mes: m, soma: recebeu || correcao }); // manda a diferença: não apaga o que o outro somou
+    if (!ops) return FALHOU;
+    avisar(`${nome}: ${reais(visto().meses[m].salario)}`, () => desfazer(ops[0]));
+    return '';
+  });
 }
 function abrirGasto(i) {
   const m = mes, g = visto().meses[m].gastos[i];
+  const quem = g[4] || '', pessoas = [...new Set([app.nome, quem, ...visto().meses.flatMap(x => x.gastos.map(y => y[4] || ''))])].map(p => [p, p || 'Sem nome']);
   const cats = [...new Set([...app.estado.categorias, g[2]])].map(c => [c, c || 'Sem categoria']);
-  abrir('Mudar gasto', [['valor', 'Valor', 'dinheiro', g[3]], ['texto', 'O que foi', 'texto', g[1]], ['cat', 'Categoria', cats, g[2]], ['data', 'Data', 'data', g[0]]],
-    f => centavos(f.valor) ? mudar('gasto', m, g, [f.data, f.texto.trim(), f.cat, centavos(f.valor)]) : 'Digite um valor maior que zero.',
+  abrir('Mudar gasto', [['valor', 'Valor', 'dinheiro', g[3]], ['texto', 'O que foi', 'texto', g[1]], ['cat', 'Categoria', cats, g[2]], ['quem', 'Quem gastou', pessoas, quem], ['data', 'Data', 'data', g[0]]],
+    f => centavos(f.valor) ? mudar('gasto', m, g, [f.data, f.texto.trim(), f.cat, centavos(f.valor), f.quem]) : 'Digite um valor maior que zero.',
     { tipo: 'gasto', mes: m, antes: g });
 }
 function abrirInvestimento(m, i) {
@@ -336,8 +349,9 @@ function abrirSonho(chave) {
 }
 
 async function ligar(form) {
-  const url = form.elements.url.value.trim(), codigo = form.elements.codigo.value.trim();
+  const nome = form.elements.nome.value.trim(), url = form.elements.url.value.trim(), codigo = form.elements.codigo.value.trim();
   const erro = form.querySelector('.erro'), botao = form.querySelector('button');
+  if (!nome) { erro.textContent = 'Coloque o seu nome, para saber quem gastou.'; return; }
   if (!/^https:\/\/script\.google\.com\/(a\/)?macros\/\S+\/exec$/.test(url)) { erro.textContent = 'O endereço começa com https://script.google.com e termina com /exec. Copie de novo do Apps Script.'; return; }
   if (!codigo) { erro.textContent = 'Cole o código que está no fim da aba “Como usar”.'; return; }
   erro.textContent = ''; botao.disabled = true; botao.textContent = 'Ligando…';
@@ -351,7 +365,7 @@ async function ligar(form) {
     }[r.erro] || 'A planilha não respondeu. Veja a internet e se o acesso do app da Web está como “Qualquer pessoa”.';
     return;
   }
-  if (!guardar({ url, codigo, estado: r.estado, fotos: { ...app.fotos, ...r.fotos } })) return;
+  if (!guardar({ nome, url, codigo, estado: r.estado, fotos: { ...app.fotos, ...r.fotos } })) return;
   situacao = ''; tela = 'gastar';
   desenhar();
   avisar('Pronto, app ligado à planilha');

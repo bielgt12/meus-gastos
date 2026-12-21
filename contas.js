@@ -1,5 +1,5 @@
 // Contas do app, iguais às da planilha. Dinheiro em centavos; mês de 0 (Jan) a 11 (Dez).
-// gasto = [data, texto, categoria, centavos]; investimento = [data, onde, centavos, juros % ao ano]
+// gasto = [data, texto, categoria, centavos, quem gastou]; investimento = [data, onde, centavos, juros % ao ano]
 const LISTA = { gasto: 'gastos', investimento: 'investimentos' };
 
 // Planilha como ela vai ficar depois que o que está na fila for enviado.
@@ -12,7 +12,7 @@ function comFila(estado, fila) {
       sonhos.splice(i < 0 ? sonhos.length : i, i < 0 ? 0 : 1, ...(op.novo ? [[op.chave, ...op.novo]] : []));
       continue;
     }
-    if (op.tipo === 'salario') { meses[op.mes].salario = op.valor; continue; }
+    if (op.tipo === 'salario') { meses[op.mes].salario = op.valor ?? meses[op.mes].salario + op.soma; continue; }
     const lista = meses[op.mes][LISTA[op.tipo]];
     if (!op.antes) { lista.push(op.novo); continue; }
     const i = lista.findIndex(x => JSON.stringify(x) === JSON.stringify(op.antes));
@@ -22,18 +22,21 @@ function comFila(estado, fila) {
 }
 
 function resumo(estado, mes) {
-  const m = estado.meses[mes], porCategoria = {};
+  const m = estado.meses[mes], porCategoria = {}, porPessoa = {};
   let gastos = 0;
   const investido = m.investimentos.reduce((t, i) => t + i[2], 0);
   const lista = m.gastos.map(g => {
     gastos += g[3];
     const cat = g[2] || 'Sem categoria';
     porCategoria[cat] = (porCategoria[cat] || 0) + g[3];
+    const quem = g[4] || 'Sem nome';
+    porPessoa[quem] = (porPessoa[quem] || 0) + g[3];
     return { gasto: g, resta: m.salario - investido - gastos };
   });
   return {
     salario: m.salario, gastos, investido, sobra: m.salario - gastos - investido, lista,
     categorias: Object.entries(porCategoria).sort((a, b) => b[1] - a[1]),
+    pessoas: Object.entries(porPessoa).sort((a, b) => b[1] - a[1]),
     faltaMeta: Math.max(0, Math.round(m.salario * estado.meta) - investido),
   };
 }
