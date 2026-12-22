@@ -19,7 +19,7 @@ const dia = d => d ? `${d.slice(8)}/${d.slice(5, 7)}` : 'sem data';
 // ---------- guardado no iPhone: a ligação, a última planilha vista e a fila do que falta enviar ----------
 let app = { nome: '', url: '', codigo: '', estado: null, fila: [], fotos: {} };
 try { app = { ...app, ...JSON.parse(localStorage.getItem(CHAVE) || '{}') }; } catch { /* sem dados legíveis: pede a ligação de novo */ }
-let tela = 'gastar', mes = mesAtual(), marcado = mesAtual(), digitado = 0, descricao = '', vezes = 1, filtro = '', parte = 'resumo', todas = false, larguras = [0, 0];
+let tela = 'inicio', mes = mesAtual(), marcado = mesAtual(), digitado = 0, descricao = '', vezes = 1, filtro = '', parte = 'resumo', todas = false, larguras = [0, 0], rascunho = null;
 let enviando = null, situacao = ''; // situacao: '' | 'rede' | 'codigo' | 'falha'
 
 function guardar(novo) {
@@ -97,9 +97,9 @@ function topo() {
   const noMes = tela === 'mes', m = noMes ? mes : mesAtual();
   const nome = noMes
     ? `<div class="troca"><button data-ir="-1" aria-label="Mês anterior"${m ? '' : ' disabled'}>‹</button>${MESES[m]}<button data-ir="1" aria-label="Próximo mês"${m < 11 ? '' : ' disabled'}>›</button></div>`
-    : `<b>${{ gastar: MESES[m], ano: `Resumo de ${anoAtual()}`, investir: 'Nosso futuro', ligar: 'Ligação' }[tela]}</b>`;
+    : `<b>${{ gastar: MESES[m], ano: `Resumo de ${anoAtual()}`, investir: 'Nosso futuro', ligar: 'Ligação', inicio: MESES[m] }[tela] || `<button class="volta" data-tela="${tela === 'divisao' ? 'inicio' : 'divisao'}"><span aria-hidden="true">‹</span> ${tela === 'divisao' ? `Divisão de ${nomeMes(m)}` : 'O nosso combinado'}</button>`}</b>`;
   let corpo = '';
-  if (tela === 'gastar' || noMes) {
+  if (tela === 'gastar' || tela === 'inicio' || noMes) {
     const e = visto(), r = resumo(e, m);
     if (r.sobra < 0 && r.salario) h.className = 'negativo';
     if (!r.salario) {
@@ -120,6 +120,8 @@ function topo() {
       <div><span><i class="g"></i>Gastos${r.salario ? `, ${Math.round(r.gastos / r.salario * 100)}%` : ''}</span><b>${semCifrao(r.gastos)}</b></div>
       <div><span><i class="v"></i>Guardado</span><b>${semCifrao(r.investido)}</b></div></div>`;
   }
+  if (tela === 'divisao') corpo = `<div>Salário de vocês: ${reais(visto().meses[m].salario)}</div>`;
+  if (tela === 'combinado') corpo = '<div>Vale para os dois celulares</div>';
   if (tela === 'investir') {
     const r = rendimento(visto())[mesAtual()];
     corpo = `<div>Já guardamos</div><div class="resta">${reais(r.saldo)}</div>${r.juros >= 1 ? `<div class="juros">${reais(r.juros)} vieram dos juros.</div>` : ''}`;
@@ -216,7 +218,52 @@ function listaDeGastos(e, r) {
     ${dias.length ? '<p class="nota">Toque em um gasto para repetir, mudar ou apagar.</p>' : ''}`;
 }
 
+// ---------- divisão do salário: vocês x sugerido ----------
+const GRUPOS = [['Essencial', '--gasto', 'Casa, contas, mercado, transporte, saúde, estudo e dívidas.'], ['Lazer e vontades', '--vontade', 'Restaurante, passeio, roupas e assinaturas.'], ['Nosso futuro', '--investe', 'Reserva e sonhos.']];
+function grupo(e, g, i, salario, detalhe) {
+  const [nome, cor] = GRUPOS[i], passou = g.valor - g.meta, futuro = i === 2, dito = e.combinado ? 'combinado' : 'sugerido';
+  const recado = futuro ? (g.meta && passou >= 0 ? 'Meta batida!' : detalhe && `Faltam ${reais(-passou)}.`) : passou > 0 ? `Passou ${reais(passou)}.` : detalhe && `Ainda cabem ${reais(-passou)}${g.falta ? `, e faltam ${reais(g.falta)} de contas a pagar` : ''}.`;
+  return `<span class="meta"><span><b>${nome}</b><span><b>R$ ${inteiro(g.valor)}</b> de R$ ${inteiro(g.meta)}</span></span>
+    <u aria-hidden="true"><i style="width:${g.valor ? passou > 0 && !futuro ? g.meta / g.valor * 100 : Math.min(100, g.valor / g.meta * 100) : 0}%;background:var(${cor})"></i>${!futuro && passou > 0 ? '<i class="passou"></i>' : ''}</u>
+    <small>${Math.round(g.valor / salario * 100)}% do salário, ${dito} ${futuro ? 'pelo menos' : 'até'} ${g.parte}%.</small>${recado ? `<small class="recadinho${!futuro && passou > 0 ? ' vermelho' : ''}">${recado}</small>` : ''}</span>`;
+}
+const semSalario = '<p class="nota">Coloquem o salário do mês para comparar a divisão de vocês com a sugerida.</p>';
+
 const TELAS = {
+  inicio: () => {
+    const e = visto(), m = mesAtual(), r = resumo(e, m), gente = pessoas(e), falta = contasDoMes(e, m).itens.filter(x => x.paga < 0).map(x => x.conta);
+    const s = completarSonhos(e, m).find(x => x.falta && !x.sonho[4]), porMes = ritmo(e, m);
+    const linha = (nome, valor) => `<span class="par"><span>${nome}</span><b>${inteiro(valor)}</b></span>`;
+    // um botão por grupo, para o leitor de tela falar um de cada vez
+    return `<button class="acao primeira" data-tela="gastar">Anotar gasto</button>
+      <h2>Vocês x ${e.combinado ? 'combinado' : 'sugerido'}</h2>
+      ${r.salario ? `<div class="grupo metas">${divisao(e, m).map((g, i) => `<button data-tela="divisao">${grupo(e, g, i, r.salario)}</button>`).join('')}</div>` : semSalario}
+      <div class="duas"><button class="grupo" data-tela="mes"><small>Quem gastou</small>${r.pessoas.slice(0, 3).sort((a, b) => a[0].localeCompare(b[0])).map(([p, v]) => linha(`${bolinha(p, gente[p])} ${esc(p)}`, v)).join('') || '<span class="par">Nenhum gasto ainda</span>'}</button>
+      <button class="grupo" data-tela="mes"><small>Falta pagar</small>${falta.slice(0, 3).map(c => linha(`${esc(c[1])}, dia ${c[4]}`, c[2])).join('') || `<span class="par">${e.contas.length ? 'Tudo pago neste mês' : 'Cadastrar contas fixas'}</span>`}${falta.length > 3 ? `<span class="par">e mais ${falta.length - 3}</span>` : ''}</button></div>
+      ${s ? `<button class="grupo linha sonhinho" data-tela="investir">${foto(s.sonho, porcento(s))}<span>${esc(s.sonho[1])}<small>${['O próximo sonho', quando(s, porMes)].filter(Boolean).join(', ')}</small></span><strong>${porcento(s)}%</strong></button>`
+        : `<button class="grupo linha" data-tela="investir"><span>Nosso futuro<small>${e.sonhos.length ? 'Todos os sonhos estão completos' : 'Cadastrem o primeiro sonho'}</small></span><strong>›</strong></button>`}`;
+  },
+
+  divisao: () => {
+    const e = visto(), m = mesAtual(), r = resumo(e, m);
+    if (!r.salario) return `${semSalario}<button class="acao" data-acao="salario">Colocar meu salário</button>`;
+    return `${divisao(e, m).map((g, i) => `<div class="grupo metas">${grupo(e, g, i, r.salario, true)}${g.categorias.map(([c, v]) => `<button class="linha gasto" data-filtro="${esc(c)}"><i aria-hidden="true">${icone(c)}</i><span>${esc(c)}${REFERENCIA[c] ? `<small>referência: até ${REFERENCIA[c]}% do salário</small>` : ''}</span><strong>R$ ${inteiro(v)}<small>${pct(v, r.salario)}</small></strong></button>`).join('')}</div>`).join('')}
+      <button class="acao leve" data-tela="combinado">Mudar as porcentagens</button>`;
+  },
+
+  combinado: () => {
+    const e = visto(), s = e.meses[mesAtual()].salario;
+    rascunho ||= [...combinado(e)];
+    const total = soma(rascunho.map(x => [x]), 0);
+    return `<p class="nota">A sugestão é um ponto de partida. Combinem o que cabe na vida de vocês.</p>
+      ${GRUPOS.map(([nome, cor, inclui], i) => `<div class="grupo passo"><div><b><i class="chave" style="background:var(${cor})"></i>${nome}</b><button data-passo="${i},-5" aria-label="Diminuir ${nome}"${rascunho[i] ? '' : ' disabled'}>−</button><strong>${rascunho[i]}%</strong><button data-passo="${i},5" aria-label="Aumentar ${nome}"${rascunho[i] < 100 ? '' : ' disabled'}>+</button></div>
+        <small>${s ? `<b>${reais(s * rascunho[i] / 100)}</b> por mês. ` : ''}${inclui}</small></div>`).join('')}
+      <p class="total${total === 100 ? '' : ' vermelho'}" role="status">Total: ${total}%${total === 100 ? '' : total < 100 ? `. Faltam ${100 - total}%` : `. Tirem ${total - 100}%`}</p>
+      <button class="acao" data-acao="combinar"${total === 100 ? '' : ' disabled'}>Salvar combinado</button>
+      <button class="acao leve" data-acao="sugestao">Voltar para a sugestão</button>
+      <details class="ajuda"><summary>De onde vem a sugestão</summary><p class="nota">É a regra 50-30-20, criada nos Estados Unidos e muito citada no Brasil. Ela vale sobre o salário que cai na conta. O Banco Central e a CVM não indicam uma porcentagem certa.</p><p class="nota">Com o orçamento apertado, há quem adapte para 60-25-15 ou 70-20-10. Comecem com o que dá e aumentem o futuro aos poucos.</p></details>`;
+  },
+
   ligar: () => {
     const instalado = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     return `${instalado ? '' : '<div class="recado"><b>Primeiro, coloque o app na tela do iPhone.</b><br>No Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”. Abra pelo ícone e continue por lá.</div>'}
@@ -226,7 +273,7 @@ const TELAS = {
       <label>Endereço do app da Web<input class="campo" name="url" type="url" autocomplete="off" autocapitalize="off" placeholder="https://script.google.com/…/exec" value="${esc(app.url)}"></label>
       <label>Código do app<input class="campo" name="codigo" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(app.codigo)}"></label>
       <p class="erro" role="alert"></p><button class="acao">Ligar à planilha</button></form>
-      ${app.estado && app.nome ? '<button class="acao leve" data-tela="gastar">Voltar</button>' : ''}`;
+      ${app.estado && app.nome ? '<button class="acao leve" data-tela="inicio">Voltar</button>' : ''}`;
   },
 
   gastar: () => `<div id="gastar"><div class="valor" id="valor" aria-live="polite"></div>
@@ -237,8 +284,8 @@ const TELAS = {
     <div class="cats">${app.estado.categorias.map(c => `<button data-cat="${esc(c)}"><b aria-hidden="true">${icone(c)}</b>${esc(c)}</button>`).join('')}</div></div>`,
 
   mes: () => {
-    const e = visto(), r = resumo(e, mes), s = r.salario, meta = Math.round(s * e.meta), agora = mes === mesAtual();
-    const aviso = !s ? '' : r.sobra < 0 ? 'Os gastos e o dinheiro guardado passaram do salário.' : r.gastos > s * .8 ? 'Cuidado: os gastos já passaram de 80% do salário.' : '';
+    const e = visto(), r = resumo(e, mes), s = r.salario, parteFuturo = combinado(e)[2] / 100, meta = Math.round(s * parteFuturo), agora = mes === mesAtual();
+    const aviso = !s ? '' : r.sobra < 0 ? 'Os gastos e o dinheiro guardado passaram do salário.' : r.gastos > s * (1 - parteFuturo) ? 'Os gastos já entraram na parte que era para o futuro.' : '';
     const abas = `${app.estado.ano || enviando ? '' : '<div class="recado ruim">Falta colar o código novo na planilha e publicar a Nova versão.</div>'}
       <div class="partes">${[['resumo', 'Resumo'], ['gastos', 'Gastos']].map(([k, n]) => `<button data-parte="${k}" aria-pressed="${parte === k}">${n}</button>`).join('')}</div>`;
     if (parte === 'gastos') return abas + listaDeGastos(e, r);
@@ -250,8 +297,8 @@ const TELAS = {
         ${r.categorias.length > 4 ? `<button class="mais" data-acao="todas">${todas ? 'Ver só as maiores' : `Ver as ${r.categorias.length} categorias`}</button>` : ''}</div>`
         : `<p class="nota">Nenhum gasto em ${nomeMes(mes)}. Anote o primeiro na tela Gastar.</p>`}
       ${r.pessoas.length ? `<h2>Quem gastou</h2><div class="grupo">${r.pessoas.map(([p, v]) => `<div class="toca">${bolinha(p, gente[p])}${barra(`${esc(p)}, ${pct(v, r.gastos)}`, v, r.pessoas[0][1], gente[p] ? gente[p].cor : 'var(--suave)')}</div>`).join('')}</div>` : ''}
-      ${meta ? `<h2>Meta: guardar ${pct(e.meta, 1)} do salário</h2><div class="grupo folga"><div class="medidor"><i style="width:${Math.min(100, r.investido / meta * 100)}%"></i></div>
-        <p class="nota">${r.faltaMeta ? `Faltam ${reais(r.faltaMeta)} para chegar a ${reais(meta)}.` : `Meta batida: vocês guardaram ${reais(r.investido)}, e a meta era ${reais(meta)}.`}</p></div>` : ''}
+      ${meta ? `<h2>Meta: guardar ${pct(parteFuturo, 1)} do salário</h2><div class="grupo folga"><div class="medidor"><i style="width:${Math.min(100, r.investido / meta * 100)}%"></i></div>
+        <p class="nota">${r.investido < meta ? `Faltam ${reais(meta - r.investido)} para chegar a ${reais(meta)}.` : `Meta batida: vocês guardaram ${reais(r.investido)}, e a meta era ${reais(meta)}.`}</p></div>` : ''}
       ${s && agora ? `<details class="ajuda"><summary>Como ler a régua lá de cima</summary><p class="nota">Branco é o que vocês gastaram e verde é o que guardaram. Se o branco passou da linha amarela de hoje, o dinheiro está indo rápido demais.${e.contas.length ? ' A linha já conta as contas fixas e as parcelas.' : ''}</p></details>` : ''}`;
   },
 
@@ -301,7 +348,7 @@ function desenhar() {
   topo();
   $('#tela').innerHTML = TELAS[tela]();
   mostrarValor();
-  document.querySelectorAll('#abas button').forEach(b => b.dataset.tela === tela ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+  document.querySelectorAll('#abas button').forEach(b => b.dataset.tela === (tela === 'divisao' || tela === 'combinado' ? 'inicio' : tela) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   festejar();
 }
 
@@ -329,6 +376,14 @@ function desfazer(op) {
   else if (op.tipo === 'salario') lancar({ tipo: 'salario', mes: op.mes, ano: op.ano, soma: -op.soma });
   else lancar({ tipo: op.tipo, mes: op.mes, ano: op.ano, chave: op.chave, antes: op.novo, novo: op.antes });
   desenhar();
+}
+function combinar(novo) {
+  if (!('combinado' in app.estado)) return avisar('Falta colar o código novo na planilha e publicar a Nova versão.');
+  const antes = visto().combinado, ops = lancar({ tipo: 'combinado', mes: mesAtual(), ano: anoAtual(), antes, novo });
+  if (!ops) return;
+  tela = 'inicio';
+  desenhar(); $('#tela').scrollTop = 0;
+  avisar(novo ? 'Combinado salvo' : 'Voltou para a sugestão', () => desfazer(ops[0]));
 }
 function anotar(cat) {
   if (!digitado) return avisar('Digite o valor primeiro.');
@@ -516,7 +571,7 @@ async function ligar(form) {
     return;
   }
   if (!guardar({ nome, url, codigo, estado: r.estado, fotos: { ...app.fotos, ...r.fotos } })) return;
-  situacao = ''; tela = 'gastar';
+  situacao = ''; tela = 'inicio';
   desenhar();
   avisar('Pronto, app ligado à planilha');
   sincronizar();
@@ -532,9 +587,9 @@ document.addEventListener('click', ev => {
     mostrarValor();
     $('#toast').hidden = true; // não cobrir as categorias no próximo lançamento
   } else if (d.cat) anotar(d.cat);
-  else if (d.tela) { tela = d.tela; filtro = ''; parte = 'resumo'; todas = false; mes = marcado = mesAtual(); desenhar(); $('#tela').scrollTop = 0; }
+  else if (d.tela) { tela = d.tela; rascunho = null; filtro = ''; parte = 'resumo'; todas = false; mes = marcado = mesAtual(); desenhar(); $('#tela').scrollTop = 0; }
   else if (d.ir) { mes += Number(d.ir); filtro = ''; desenhar(); }
-  else if (d.filtro !== undefined) { filtro = d.filtro; parte = 'gastos'; desenhar(); $('#tela').scrollTop = 0; }
+  else if (d.filtro !== undefined) { tela = 'mes'; filtro = d.filtro; parte = 'gastos'; desenhar(); $('#tela').scrollTop = 0; }
   else if (d.parte) { parte = d.parte; filtro = ''; desenhar(); $('#tela').scrollTop = 0; }
   else if (d.acao === 'todas') { todas = !todas; desenhar(); }
   else if (d.marcar) { marcado = Number(d.marcar); desenhar(); $(`[data-marcar="${marcado}"]`).focus({ preventScroll: true }); }
@@ -543,6 +598,9 @@ document.addEventListener('click', ev => {
   else if (d.conta) abrirConta(d.conta);
   else if (d.pagar) pagar(d.pagar);
   else if (d.sobra) mandarSobra(Number(d.sobra));
+  else if (d.passo) { const [i, n] = d.passo.split(',').map(Number); rascunho[i] += n; desenhar(); const volta = $(`[data-passo="${d.passo}"]`); (volta.disabled ? $(`[data-passo="${i},${-n}"]`) : volta).focus({ preventScroll: true }); }
+  else if (d.acao === 'combinar') combinar(String(rascunho) === String(SUGERIDO) ? null : rascunho);
+  else if (d.acao === 'sugestao') combinar(null);
   else if (d.acao === 'conta') abrirConta();
   else if (d.acao === 'salario') abrirSalario();
   else if (d.acao === 'investir') abrirInvestimento();

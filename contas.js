@@ -12,7 +12,9 @@ const anoDe = (op, padrao) => op.ano || Number(((op.novo || op.antes || [''])[0]
 function comFila(estado, fila) {
   const meses = estado.meses.map(copiar), dezembro = estado.dezembro && copiar(estado.dezembro);
   const sonhos = [...estado.sonhos], contas = [...estado.contas], depois = [...estado.depois], guardado = estado.guardado.map(g => [...g]);
+  let combinado = estado.combinado;
   for (const op of fila) {
+    if (op.tipo === 'combinado') { combinado = op.novo; continue; }
     if (op.tipo === 'sonho' || op.tipo === 'conta') {
       const lista = op.tipo === 'sonho' ? sonhos : contas, i = lista.findIndex(s => s[0] === op.chave);
       lista.splice(i < 0 ? lista.length : i, i < 0 ? 0 : 1, ...(op.novo ? [[op.chave, ...op.novo]] : []));
@@ -37,7 +39,7 @@ function comFila(estado, fila) {
       g[1] += sinal * x[2]; g[2] += sinal * x[2];
     }
   }
-  return { ...estado, meses, sonhos, contas, depois, dezembro, guardado: guardado.filter(g => g[2] > 0) };
+  return { ...estado, combinado, meses, sonhos, contas, depois, dezembro, guardado: guardado.filter(g => g[2] > 0) };
 }
 
 // ---------- virada do ano, igual à da planilha: assim o app abre certo em 1º de janeiro mesmo sem internet ----------
@@ -76,8 +78,20 @@ function resumo(estado, mes) {
     salario: m.salario, gastos, investido, sobra: m.salario - gastos - investido,
     categorias: Object.entries(porCategoria).sort((a, b) => b[1] - a[1]),
     pessoas: Object.entries(porPessoa).sort((a, b) => b[1] - a[1]),
-    faltaMeta: Math.max(0, Math.round(m.salario * estado.meta) - investido),
   };
+}
+
+// ---------- divisão do salário ----------
+// Cada categoria entra em um grupo: 0 essencial, 1 lazer e vontades. O grupo 2, o futuro, é o dinheiro guardado.
+const SUGERIDO = [50, 30, 20]; // % do salário líquido: regra de Warren e Tyagi (2005). Fontes em reports/Divisão ideal do salário do casal.md
+const REFERENCIA = { Moradia: 30, 'Dívidas e parcelas': 30 }; // só as áreas em que a pesquisa achou um limite com fonte
+const VONTADES = ['Restaurante e delivery', 'Lazer', 'Roupas', 'Assinaturas'];
+const combinado = estado => estado.combinado || SUGERIDO;
+function divisao(estado, mes) {
+  const r = resumo(estado, mes), grupos = [[], []], deQual = c => VONTADES.includes(c) ? 1 : 0;
+  const faltam = contasDoMes(estado, mes).itens.filter(x => x.paga < 0).map(x => x.conta);
+  for (const c of r.categorias) grupos[deQual(c[0])].push(c);
+  return combinado(estado).map((parte, i) => ({ parte, meta: Math.round(r.salario * parte / 100), valor: i === 2 ? r.investido : soma(grupos[i], 1), categorias: grupos[i] || [], falta: soma(faltam.filter(c => deQual(c[3]) === i), 2) })); // falta = contas fixas a pagar
 }
 
 // Gastos separados por dia, do mais novo para o mais antigo: [data, total, [[gasto, posição no mês]]]. Sem data fica no fim.
