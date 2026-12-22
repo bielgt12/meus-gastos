@@ -19,7 +19,7 @@ const dia = d => d ? `${d.slice(8)}/${d.slice(5, 7)}` : 'sem data';
 // ---------- guardado no iPhone: a ligação, a última planilha vista e a fila do que falta enviar ----------
 let app = { nome: '', url: '', codigo: '', estado: null, fila: [], fotos: {} };
 try { app = { ...app, ...JSON.parse(localStorage.getItem(CHAVE) || '{}') }; } catch { /* sem dados legíveis: pede a ligação de novo */ }
-let tela = 'inicio', mes = mesAtual(), marcado = mesAtual(), digitado = 0, descricao = '', vezes = 1, filtro = '', parte = 'resumo', todas = false, larguras = [0, 0], rascunho = null;
+let tela = 'inicio', mes = mesAtual(), marcado = mesAtual(), digitado = 0, descricao = '', vezes = 1, filtro = '', parte = 'resumo', todas = false, larguras = [0, 0], rascunho = null, modo = 'pessoal', saiu = 0; // o app sempre abre no modo Pessoal
 let enviando = null, situacao = ''; // situacao: '' | 'rede' | 'codigo' | 'falha'
 
 function guardar(novo) {
@@ -28,7 +28,10 @@ function guardar(novo) {
   return true;
 }
 // Os campos vazios são para a planilha que ainda está com o código antigo.
-const visto = () => comFila(virarAno({ ano: anoAtual(), contas: [], depois: [], guardado: [], dezembro: null, ...app.estado }, anoAtual()), app.fila);
+const tudo = () => comFila(virarAno({ ano: anoAtual(), contas: [], depois: [], guardado: [], dezembro: null, ...app.estado }, anoAtual()), app.fila);
+const temModos = () => !!app.estado && 'combinados' in app.estado; // só o código novo da planilha separa por pessoa
+const pessoal = () => modo === 'pessoal' && temModos(), dono = () => pessoal() ? app.nome : '';
+const visto = () => vista(tudo(), dono()), fala = (casal, eu) => pessoal() ? eu : casal;
 const codigoAntigo = () => !app.estado.ano && (avisar('Falta colar o código novo na planilha e publicar a Nova versão.'), true);
 const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
@@ -94,39 +97,42 @@ function topo() {
   h.className = '';
   $('#abas').hidden = !app.estado || !app.nome;
   if (!app.estado) { h.innerHTML = '<div class="resta">Meus gastos</div>'; return; }
+  if (tela !== 'ligar' && pessoal()) h.className = 'pessoal';
   const noMes = tela === 'mes', m = noMes ? mes : mesAtual();
   const nome = noMes
     ? `<div class="troca"><button data-ir="-1" aria-label="Mês anterior"${m ? '' : ' disabled'}>‹</button>${MESES[m]}<button data-ir="1" aria-label="Próximo mês"${m < 11 ? '' : ' disabled'}>›</button></div>`
-    : `<b>${{ gastar: MESES[m], ano: `Resumo de ${anoAtual()}`, investir: 'Nosso futuro', ligar: 'Ligação', inicio: MESES[m] }[tela] || `<button class="volta" data-tela="${tela === 'divisao' ? 'inicio' : 'divisao'}"><span aria-hidden="true">‹</span> ${tela === 'divisao' ? `Divisão de ${nomeMes(m)}` : 'O nosso combinado'}</button>`}</b>`;
+    : { inicio: 1, gastar: 1 }[tela] ? '' : `<b>${{ ano: `Resumo de ${anoAtual()}`, investir: fala('Nosso futuro', 'Meu futuro'), ligar: 'Ligação' }[tela] || `<button class="volta" data-tela="${tela === 'divisao' ? 'inicio' : 'divisao'}"><span aria-hidden="true">‹</span> ${tela === 'divisao' ? `Divisão de ${nomeMes(m)}` : fala('O nosso combinado', 'As minhas porcentagens')}</button>`}</b>`;
   let corpo = '';
   if (tela === 'gastar' || tela === 'inicio' || noMes) {
     const e = visto(), r = resumo(e, m);
     if (r.sobra < 0 && r.salario) h.className = 'negativo';
+    const doMes = noMes ? '' : ` ${nomeMes(m)}`;
     if (!r.salario) {
-      corpo = `<div class="pergunta">Quanto vocês ganham em ${MESES[m].toLowerCase()}?</div><button class="acao clara" data-acao="salario">Colocar meu salário</button>`;
+      corpo = `<div class="pergunta">Quanto ${fala('vocês ganham', 'você ganha')} em ${nomeMes(m)}?</div><button class="acao clara" data-acao="salario">Colocar meu salário</button>`;
     } else {
       const base = Math.max(r.salario, r.gastos + r.investido);
       // a marca de hoje: o que é certo (contas fixas e parcelas) já entra inteiro; só o resto anda com os dias
       const d = new Date(), c = contasDoMes(e, m), livre = Math.max(0, base - c.pagas - c.falta);
       const ponto = (c.pagas + livre * d.getDate() / new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()) / base * 100;
       const hojeNaRegua = m === mesAtual() ? `<i class="hoje" style="left:${ponto}%"></i><span style="left:${Math.min(94, Math.max(6, ponto))}%">hoje</span>` : '';
-      corpo = `<div>${r.sobra < 0 ? 'Passou do salário em' : m === mesAtual() ? 'Ainda resta' : 'Sobrou'}</div><div class="resta">${reais(Math.abs(r.sobra))}</div>
+      corpo = `<div>${r.sobra < 0 ? `Passou do salário${doMes && ` de${doMes}`} em` : m === mesAtual() ? `Ainda resta${doMes && ` em${doMes}`}` : 'Sobrou'}</div><div class="resta">${reais(Math.abs(r.sobra))}</div>
         <div class="regua" role="img" aria-label="Gastos: ${pct(r.gastos, r.salario)} do salário. Guardado: ${pct(r.investido, r.salario)}.">
         <i class="g" style="width:${larguras[0]}%"></i><i class="v" style="left:${larguras[0]}%;width:${larguras[1]}%"></i>${hojeNaRegua}</div>`;
       larguras = [r.gastos / base * 100, r.investido / base * 100];
     }
     if (noMes && (r.salario || r.gastos || r.investido)) corpo += `<div class="numeros">
-      ${r.salario ? `<button data-acao="salario" aria-label="Salário de vocês dois: ${reais(r.salario)}. Tocar para somar ou corrigir"><span>Salário <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.500 4.500l3 3L8 19z"/></svg></span><b>${semCifrao(r.salario)}</b></button>` : ''}
+      ${r.salario ? `<button data-acao="salario" aria-label="${fala('Salário de vocês dois', 'Seu salário')}: ${reais(r.salario)}. Tocar para somar ou corrigir"><span>Salário <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.500 4.500l3 3L8 19z"/></svg></span><b>${semCifrao(r.salario)}</b></button>` : ''}
       <div><span><i class="g"></i>Gastos${r.salario ? `, ${Math.round(r.gastos / r.salario * 100)}%` : ''}</span><b>${semCifrao(r.gastos)}</b></div>
       <div><span><i class="v"></i>Guardado</span><b>${semCifrao(r.investido)}</b></div></div>`;
   }
-  if (tela === 'divisao') corpo = `<div>Salário de vocês: ${reais(visto().meses[m].salario)}</div>`;
-  if (tela === 'combinado') corpo = '<div>Vale para os dois celulares</div>';
+  if (tela === 'divisao') corpo = `<div>${fala('Salário de vocês', 'Seu salário')}: ${reais(visto().meses[m].salario)}</div>`;
+  if (tela === 'combinado') corpo = `<div>${fala('Vale para os dois celulares', 'Vale só para o seu modo Pessoal')}</div>`;
   if (tela === 'investir') {
     const r = rendimento(visto())[mesAtual()];
-    corpo = `<div>Já guardamos</div><div class="resta">${reais(r.saldo)}</div>${r.juros >= 1 ? `<div class="juros">${reais(r.juros)} vieram dos juros.</div>` : ''}`;
+    corpo = `<div>${fala('Já guardamos', 'Já guardei')}</div><div class="resta">${reais(r.saldo)}</div>${r.juros >= 1 ? `<div class="juros">${reais(r.juros)} vieram dos juros.</div>` : ''}`;
   }
-  h.innerHTML = `<div class="cabeca">${nome}${ligacao()}</div>${corpo}`;
+  h.innerHTML = tela === 'ligar' ? `<div class="cabeca">${nome}${ligacao()}</div>`
+    : `<div class="cabeca"><div class="modos" role="group" aria-label="De quem são os números">${[['pessoal', 'Pessoal'], ['casal', 'Casal']].map(([k, n]) => `<button data-modo="${k}" aria-pressed="${(k === 'pessoal') === pessoal()}">${n}</button>`).join('')}</div>${ligacao()}</div>${nome}${corpo}`;
   const g = h.querySelector('.regua .g'), v = h.querySelector('.regua .v');
   if (g) {
     g.getBoundingClientRect(); // desenha a largura antiga antes, para a régua crescer até a nova
@@ -138,8 +144,8 @@ function topo() {
 const barra = (nome, valor, maior, cor) => `<div class="barra"><div><span>${nome}</span><strong>${reais(valor)}</strong></div><u><i style="width:${valor / maior * 100}%${cor ? `;background:${cor}` : ''}"></i></u></div>`;
 
 // Cada pessoa tem sempre a mesma cor nos dois celulares: vale a ordem alfabética dos nomes.
-function pessoas(e) {
-  const nomes = [...new Set([app.nome, ...[e.dezembro, ...e.meses].filter(Boolean).flatMap(m => m.gastos.map(g => g[4]))])].filter(Boolean).sort((a, b) => a.localeCompare(b));
+function pessoas() {
+  const e = tudo(), nomes = [...new Set([app.nome, ...[e.dezembro, ...e.meses].filter(Boolean).flatMap(m => m.gastos.map(g => g[4]))])].filter(Boolean).sort((a, b) => a.localeCompare(b));
   const inicial = n => n[0].toUpperCase();
   return Object.fromEntries(nomes.map((n, i) => [n, { cor: `var(--pessoa${i % 3})`, letra: nomes.some(o => o !== n && inicial(o) === inicial(n)) ? inicial(n) + n.slice(1, 2) : inicial(n) }]));
 }
@@ -175,7 +181,7 @@ function sonhoGrande(s, porMes) {
   const { sonho, tem, falta } = s, [chave, nome, valor, prioridade, , f] = sonho, parte = porcento(s), data = quando(s, porMes), passo = [25, 50, 75].find(p => p > parte);
   return `<button class="grupo sonho" data-sonho="${esc(chave)}"><span class="moldura">${foto(sonho, parte)}${app.fotos[f] ? '' : '<span class="colocar">Colocar foto</span>'}<b>${parte}%</b></span>
     <span class="nome"><strong>${esc(nome)}</strong><strong>${reais(valor)}</strong></span><small>${PRIORIDADES[prioridade][1]}. ${falta ? `Faltam ${reais(falta)}.` : 'Dinheiro completo. Já dá para comprar!'}</small>${
-    data ? `<small class="ritmo">No ritmo de vocês, ${data}.</small>` : ''}${falta && passo ? `<small>Próximo passo: ${passo}%, faltam ${reais(Math.ceil(valor * passo / 100) - tem)}.</small>` : ''}</button>`;
+    data ? `<small class="ritmo">${fala('No ritmo de vocês', 'No seu ritmo')}, ${data}.</small>` : ''}${falta && passo ? `<small>Próximo passo: ${passo}%, faltam ${reais(Math.ceil(valor * passo / 100) - tem)}.</small>` : ''}</button>`;
 }
 function sonhoLinha(s, porMes) {
   const { sonho, falta } = s, [chave, nome, valor, prioridade, comprado] = sonho, data = quando(s, porMes);
@@ -191,16 +197,16 @@ function fechamento(e, m) {
     <p>${r.sobra > 0 ? `Sobraram <b>${reais(r.sobra)}</b>.` : r.sobra < 0 ? `Os gastos passaram <b>${reais(-r.sobra)}</b> do salário.` : 'Todo o dinheiro teve um destino.'}
     ${mudou && mudou[1] ? `O que mais mudou foi ${esc(mudou[0])}: ${reais(Math.abs(mudou[1]))} a ${mudou[1] > 0 ? 'mais' : 'menos'} que em ${nomeMes(m - 1)}.` : ''}</p>
     ${r.sobra > 0 ? `<button class="acao" data-sobra="${m}">${sonho ? `Mandar para: ${esc(sonho.sonho[1])}` : 'Guardar esse dinheiro'}</button>` : ''}
-    <p class="nota">Para conversarem: o que valeu a pena gastar em ${nomeMes(m)}?</p></section>`;
+    <p class="nota">${fala('Para conversarem', 'Para pensar')}: o que valeu a pena gastar em ${nomeMes(m)}?</p></section>`;
 }
 
 function contasFixas(e, r) {
-  const c = contasDoMes(e, mes), dHoje = new Date().getDate(), pagas = c.itens.filter(x => x.paga >= 0);
-  const linha = ({ conta: [chave, nome, valor, , d], paga }) => `<div class="linha"><button class="abre" data-conta="${esc(chave)}">${esc(nome)}<small${paga < 0 && d < dHoje ? ' class="vermelho"' : ''}>${reais(valor)}, ${paga < 0 && d < dHoje ? 'venceu' : 'vence'} dia ${d}</small></button>${
-    paga < 0 ? `<button class="pagar" data-pagar="${esc(chave)}" aria-label="Paguei: ${esc(nome)}">Paguei</button>` : `<button class="paga" data-gasto="${paga}" aria-label="${esc(nome)} paga. Tocar para mudar">✓ ${reais(e.meses[mes].gastos[paga][3])}</button>`}</div>`;
+  const c = contasDoMes(e, mes), dHoje = new Date().getDate(), pagas = c.itens.filter(x => !x.aberta);
+  const linha = ({ conta: [chave, nome, valor, , d, quem], paga, aberta }) => `<div class="linha"><button class="abre" data-conta="${esc(chave)}">${esc(nome)}<small${aberta && d < dHoje ? ' class="vermelho"' : ''}>${reais(valor)}, ${aberta && d < dHoje ? 'venceu' : 'vence'} dia ${d}${quem && !e.dono ? `, de ${esc(quem)}` : ''}</small></button>${
+    !aberta && paga < 0 ? '<span class="paga">✓ paga no Casal</span>' : aberta ? `<button class="pagar" data-pagar="${esc(chave)}" aria-label="Paguei: ${esc(nome)}">Paguei</button>` : `<button class="paga" data-gasto="${paga}" aria-label="${esc(nome)} paga. Tocar para mudar">✓ ${reais(e.meses[mes].gastos[paga][3])}</button>`}</div>`;
   return `<h2>${c.falta ? 'Falta pagar' : 'Contas fixas'}${c.falta ? `<small>${reais(c.falta)}</small>` : ''}</h2>
-    ${c.itens.length ? c.falta ? r.salario && r.sobra >= c.falta ? `<p class="nota">Depois delas, restam ${reais(r.sobra - c.falta)}.</p>` : '' : '<p class="nota">Tudo pago neste mês.</p>' : '<p class="nota">Aluguel, internet, escola: cadastre uma vez e, todo mês, é só tocar em Paguei.</p>'}
-    <div class="grupo">${c.itens.filter(x => x.paga < 0).map(linha).join('')}
+    ${c.itens.length ? c.falta ? r.salario && r.sobra >= c.falta ? `<p class="nota">Depois delas, restam ${reais(r.sobra - c.falta)}.</p>` : '' : '<p class="nota">Tudo pago neste mês.</p>' : `<p class="nota">${fala('Aluguel, internet, escola', 'Celular, academia, faculdade')}: cadastre uma vez e, todo mês, é só tocar em Paguei.${fala('', ' As contas dos dois ficam no modo Casal.')}</p>`}
+    <div class="grupo">${c.itens.filter(x => x.aberta).map(linha).join('')}
     ${pagas.length ? `<details><summary>Já pagas (${pagas.length})</summary>${pagas.map(linha).join('')}</details>` : ''}
     <button class="mais" data-acao="conta">Nova conta fixa</button></div>`;
 }
@@ -211,42 +217,42 @@ const nomeDia = d => {
   return distancia === 0 ? 'Hoje' : distancia === 1 ? 'Ontem' : `${SEMANA[new Date(a, m - 1, n).getDay()]}, ${m === mes + 1 ? n : dia(d)}`;
 };
 function listaDeGastos(e, r) {
-  const dias = porDia(e.meses[mes].gastos, filtro), gente = pessoas(e), total = filtro ? (r.categorias.find(c => c[0] === filtro) || [0, 0])[1] : 0;
+  const dias = porDia(e.meses[mes].gastos, filtro), gente = pessoas(), total = filtro ? (r.categorias.find(c => c[0] === filtro) || [0, 0])[1] : 0;
   return `${filtro ? `<h2>Gastos em ${esc(filtro)}<small>${reais(total)}</small></h2>${r.salario ? `<p class="nota">${pct(total, r.salario)} do salário.</p>` : ''}<button class="acao leve" data-filtro="">Ver todos os gastos</button>` : ''}
     ${dias.length ? '' : `<p class="nota">Nenhum gasto ${filtro ? `em ${esc(filtro)}` : `em ${nomeMes(mes)}`}. Anote na tela Gastar.</p>`}
-    ${dias.map(([d, soma, itens]) => `<h2>${nomeDia(d)}<small>${reais(soma)}</small></h2><div class="grupo">${itens.map(([g, i]) => `<button class="linha gasto" data-gasto="${i}"><i aria-hidden="true">${icone(g[2])}</i><span>${esc(g[1] || g[2] || 'Sem nome')}${g[1] ? `<small>${esc(g[2] || 'Sem categoria')}</small>` : ''}</span><strong>${reais(g[3])}</strong>${bolinha(g[4], gente[g[4]])}</button>`).join('')}</div>`).join('')}
+    ${dias.map(([d, soma, itens]) => `<h2>${nomeDia(d)}<small>${reais(soma)}</small></h2><div class="grupo">${itens.map(([g, i]) => `<button class="linha gasto" data-gasto="${i}"><i aria-hidden="true">${icone(g[2])}</i><span>${esc(g[1] || g[2] || 'Sem nome')}${g[1] ? `<small>${esc(g[2] || 'Sem categoria')}</small>` : ''}</span><strong>${reais(g[3])}</strong>${e.dono ? '' : bolinha(g[4], gente[g[4]])}</button>`).join('')}</div>`).join('')}
     ${dias.length ? '<p class="nota">Toque em um gasto para repetir, mudar ou apagar.</p>' : ''}`;
 }
 
 // ---------- divisão do salário: vocês x sugerido ----------
 const GRUPOS = [['Essencial', '--gasto', 'Casa, contas, mercado, transporte, saúde, estudo e dívidas.'], ['Lazer e vontades', '--vontade', 'Restaurante, passeio, roupas e assinaturas.'], ['Nosso futuro', '--investe', 'Reserva e sonhos.']];
 function grupo(e, g, i, salario, detalhe) {
-  const [nome, cor] = GRUPOS[i], passou = g.valor - g.meta, futuro = i === 2, dito = e.combinado ? 'combinado' : 'sugerido';
+  const [nome, cor] = GRUPOS[i], passou = g.valor - g.meta, futuro = i === 2, dito = !e.combinado ? 'sugerido' : fala('combinado', 'sua meta:');
   const recado = futuro ? (g.meta && passou >= 0 ? 'Meta batida!' : detalhe && `Faltam ${reais(-passou)}.`) : passou > 0 ? `Passou ${reais(passou)}.` : detalhe && `Ainda cabem ${reais(-passou)}${g.falta ? `, e faltam ${reais(g.falta)} de contas a pagar` : ''}.`;
-  return `<span class="meta"><span><b>${nome}</b><span><b>R$ ${inteiro(g.valor)}</b> de R$ ${inteiro(g.meta)}</span></span>
+  return `<span class="meta"><span><b>${futuro ? fala(nome, 'Meu futuro') : nome}</b><span><b>R$ ${inteiro(g.valor)}</b> de R$ ${inteiro(g.meta)}</span></span>
     <u aria-hidden="true"><i style="width:${g.valor ? passou > 0 && !futuro ? g.meta / g.valor * 100 : Math.min(100, g.valor / g.meta * 100) : 0}%;background:var(${cor})"></i>${!futuro && passou > 0 ? '<i class="passou"></i>' : ''}</u>
     <small>${Math.round(g.valor / salario * 100)}% do salário, ${dito} ${futuro ? 'pelo menos' : 'até'} ${g.parte}%.</small>${recado ? `<small class="recadinho${!futuro && passou > 0 ? ' vermelho' : ''}">${recado}</small>` : ''}</span>`;
 }
-const semSalario = '<p class="nota">Coloquem o salário do mês para comparar a divisão de vocês com a sugerida.</p>';
+const semSalario = () => `<p class="nota">${fala('Coloquem o salário do mês para comparar a divisão de vocês com a sugerida.', 'Coloque o seu salário do mês para comparar a sua divisão com a sugerida.')}</p>`;
 
 const TELAS = {
   inicio: () => {
-    const e = visto(), m = mesAtual(), r = resumo(e, m), gente = pessoas(e), falta = contasDoMes(e, m).itens.filter(x => x.paga < 0).map(x => x.conta);
+    const e = visto(), m = mesAtual(), r = resumo(e, m), gente = pessoas(), falta = contasDoMes(e, m).itens.filter(x => x.aberta).map(x => x.conta);
     const s = completarSonhos(e, m).find(x => x.falta && !x.sonho[4]), porMes = ritmo(e, m);
     const linha = (nome, valor) => `<span class="par"><span>${nome}</span><b>${inteiro(valor)}</b></span>`;
     // um botão por grupo, para o leitor de tela falar um de cada vez
     return `<button class="acao primeira" data-tela="gastar">Anotar gasto</button>
-      <h2>Vocês x ${e.combinado ? 'combinado' : 'sugerido'}</h2>
-      ${r.salario ? `<div class="grupo metas">${divisao(e, m).map((g, i) => `<button data-tela="divisao">${grupo(e, g, i, r.salario)}</button>`).join('')}</div>` : semSalario}
-      <div class="duas"><button class="grupo" data-tela="mes"><small>Quem gastou</small>${r.pessoas.slice(0, 3).sort((a, b) => a[0].localeCompare(b[0])).map(([p, v]) => linha(`${bolinha(p, gente[p])} ${esc(p)}`, v)).join('') || '<span class="par">Nenhum gasto ainda</span>'}</button>
+      <h2>${fala('Vocês', 'Você')} x ${!e.combinado ? 'sugerido' : fala('combinado', 'sua meta')}</h2>
+      ${r.salario ? `<div class="grupo metas">${divisao(e, m).map((g, i) => `<button data-tela="divisao">${grupo(e, g, i, r.salario)}</button>`).join('')}</div>` : semSalario()}
+      <div class="duas"><button class="grupo" data-tela="mes"><small>${fala('Quem gastou', 'Onde mais gastei')}</small>${(e.dono ? r.categorias.slice(0, 3).map(([c, v]) => linha(esc(c), v)) : r.pessoas.slice(0, 3).sort((a, b) => a[0].localeCompare(b[0])).map(([p, v]) => linha(`${bolinha(p, gente[p])} ${esc(p)}`, v))).join('') || '<span class="par">Nenhum gasto ainda</span>'}</button>
       <button class="grupo" data-tela="mes"><small>Falta pagar</small>${falta.slice(0, 3).map(c => linha(`${esc(c[1])}, dia ${c[4]}`, c[2])).join('') || `<span class="par">${e.contas.length ? 'Tudo pago neste mês' : 'Cadastrar contas fixas'}</span>`}${falta.length > 3 ? `<span class="par">e mais ${falta.length - 3}</span>` : ''}</button></div>
       ${s ? `<button class="grupo linha sonhinho" data-tela="investir">${foto(s.sonho, porcento(s))}<span>${esc(s.sonho[1])}<small>${['O próximo sonho', quando(s, porMes)].filter(Boolean).join(', ')}</small></span><strong>${porcento(s)}%</strong></button>`
-        : `<button class="grupo linha" data-tela="investir"><span>Nosso futuro<small>${e.sonhos.length ? 'Todos os sonhos estão completos' : 'Cadastrem o primeiro sonho'}</small></span><strong>›</strong></button>`}`;
+        : `<button class="grupo linha" data-tela="investir"><span>${fala('Nosso futuro', 'Meu futuro')}<small>${e.sonhos.length ? 'Todos os sonhos estão completos' : fala('Cadastrem o primeiro sonho', 'Cadastre o seu primeiro sonho')}</small></span><strong>›</strong></button>`}`;
   },
 
   divisao: () => {
     const e = visto(), m = mesAtual(), r = resumo(e, m);
-    if (!r.salario) return `${semSalario}<button class="acao" data-acao="salario">Colocar meu salário</button>`;
+    if (!r.salario) return `${semSalario()}<button class="acao" data-acao="salario">Colocar meu salário</button>`;
     return `${divisao(e, m).map((g, i) => `<div class="grupo metas">${grupo(e, g, i, r.salario, true)}${g.categorias.map(([c, v]) => `<button class="linha gasto" data-filtro="${esc(c)}"><i aria-hidden="true">${icone(c)}</i><span>${esc(c)}${REFERENCIA[c] ? `<small>referência: até ${REFERENCIA[c]}% do salário</small>` : ''}</span><strong>R$ ${inteiro(v)}<small>${pct(v, r.salario)}</small></strong></button>`).join('')}</div>`).join('')}
       <button class="acao leve" data-tela="combinado">Mudar as porcentagens</button>`;
   },
@@ -255,13 +261,13 @@ const TELAS = {
     const e = visto(), s = e.meses[mesAtual()].salario;
     rascunho ||= [...combinado(e)];
     const total = soma(rascunho.map(x => [x]), 0);
-    return `<p class="nota">A sugestão é um ponto de partida. Combinem o que cabe na vida de vocês.</p>
-      ${GRUPOS.map(([nome, cor, inclui], i) => `<div class="grupo passo"><div><b><i class="chave" style="background:var(${cor})"></i>${nome}</b><button data-passo="${i},-5" aria-label="Diminuir ${nome}"${rascunho[i] ? '' : ' disabled'}>−</button><strong>${rascunho[i]}%</strong><button data-passo="${i},5" aria-label="Aumentar ${nome}"${rascunho[i] < 100 ? '' : ' disabled'}>+</button></div>
+    return `<p class="nota">A sugestão é um ponto de partida. ${fala('Combinem o que cabe na vida de vocês.', 'Escolha o que cabe na sua vida.')}</p>
+      ${GRUPOS.map(([n, cor, inclui], i) => [i === 2 ? fala(n, 'Meu futuro') : n, cor, inclui]).map(([nome, cor, inclui], i) => `<div class="grupo passo"><div><b><i class="chave" style="background:var(${cor})"></i>${nome}</b><button data-passo="${i},-5" aria-label="Diminuir ${nome}"${rascunho[i] ? '' : ' disabled'}>−</button><strong>${rascunho[i]}%</strong><button data-passo="${i},5" aria-label="Aumentar ${nome}"${rascunho[i] < 100 ? '' : ' disabled'}>+</button></div>
         <small>${s ? `<b>${reais(s * rascunho[i] / 100)}</b> por mês. ` : ''}${inclui}</small></div>`).join('')}
-      <p class="total${total === 100 ? '' : ' vermelho'}" role="status">Total: ${total}%${total === 100 ? '' : total < 100 ? `. Faltam ${100 - total}%` : `. Tirem ${total - 100}%`}</p>
-      <button class="acao" data-acao="combinar"${total === 100 ? '' : ' disabled'}>Salvar combinado</button>
+      <p class="total${total === 100 ? '' : ' vermelho'}" role="status">Total: ${total}%${total === 100 ? '' : total < 100 ? `. Faltam ${100 - total}%` : `. ${fala('Tirem', 'Tire')} ${total - 100}%`}</p>
+      <button class="acao" data-acao="combinar"${total === 100 ? '' : ' disabled'}>${fala('Salvar combinado', 'Salvar porcentagens')}</button>
       <button class="acao leve" data-acao="sugestao">Voltar para a sugestão</button>
-      <details class="ajuda"><summary>De onde vem a sugestão</summary><p class="nota">É a regra 50-30-20, criada nos Estados Unidos e muito citada no Brasil. Ela vale sobre o salário que cai na conta. O Banco Central e a CVM não indicam uma porcentagem certa.</p><p class="nota">Com o orçamento apertado, há quem adapte para 60-25-15 ou 70-20-10. Comecem com o que dá e aumentem o futuro aos poucos.</p></details>`;
+      <details class="ajuda"><summary>De onde vem a sugestão</summary><p class="nota">É a regra 50-30-20, criada nos Estados Unidos e muito citada no Brasil. Ela vale sobre o salário que cai na conta. O Banco Central e a CVM não indicam uma porcentagem certa.</p><p class="nota">Com o orçamento apertado, há quem adapte para 60-25-15 ou 70-20-10. ${fala('Comecem com o que dá e aumentem', 'Comece com o que dá e aumente')} o futuro aos poucos.</p></details>`;
   },
 
   ligar: () => {
@@ -290,16 +296,16 @@ const TELAS = {
       <div class="partes">${[['resumo', 'Resumo'], ['gastos', 'Gastos']].map(([k, n]) => `<button data-parte="${k}" aria-pressed="${parte === k}">${n}</button>`).join('')}</div>`;
     if (parte === 'gastos') return abas + listaDeGastos(e, r);
     const fechou = !agora ? (mes < mesAtual() ? fechamento(e, mes) : '') : new Date().getDate() <= 10 ? fechamento(e, mes - 1) : '';
-    const cats = todas || r.categorias.length <= 4 ? r.categorias : r.categorias.slice(0, 3), gente = pessoas(e);
+    const cats = todas || r.categorias.length <= 4 ? r.categorias : r.categorias.slice(0, 3), gente = pessoas();
     return `${abas}${aviso ? `<div class="recado ruim">${aviso}</div>` : ''}${fechou}
       ${agora ? contasFixas(e, r) : ''}
       ${r.categorias.length ? `<h2>Para onde foi o dinheiro</h2><div class="grupo">${cats.map(([c, v]) => `<button class="toca" data-filtro="${esc(c)}"><i aria-hidden="true">${icone(c)}</i>${barra(esc(c), v, r.categorias[0][1])}</button>`).join('')}
         ${r.categorias.length > 4 ? `<button class="mais" data-acao="todas">${todas ? 'Ver só as maiores' : `Ver as ${r.categorias.length} categorias`}</button>` : ''}</div>`
         : `<p class="nota">Nenhum gasto em ${nomeMes(mes)}. Anote o primeiro na tela Gastar.</p>`}
-      ${r.pessoas.length ? `<h2>Quem gastou</h2><div class="grupo">${r.pessoas.map(([p, v]) => `<div class="toca">${bolinha(p, gente[p])}${barra(`${esc(p)}, ${pct(v, r.gastos)}`, v, r.pessoas[0][1], gente[p] ? gente[p].cor : 'var(--suave)')}</div>`).join('')}</div>` : ''}
+      ${r.pessoas.length && !e.dono ? `<h2>Quem gastou</h2><div class="grupo">${r.pessoas.map(([p, v]) => `<div class="toca">${bolinha(p, gente[p])}${barra(`${esc(p)}, ${pct(v, r.gastos)}`, v, r.pessoas[0][1], gente[p] ? gente[p].cor : 'var(--suave)')}</div>`).join('')}</div>` : ''}
       ${meta ? `<h2>Meta: guardar ${pct(parteFuturo, 1)} do salário</h2><div class="grupo folga"><div class="medidor"><i style="width:${Math.min(100, r.investido / meta * 100)}%"></i></div>
-        <p class="nota">${r.investido < meta ? `Faltam ${reais(meta - r.investido)} para chegar a ${reais(meta)}.` : `Meta batida: vocês guardaram ${reais(r.investido)}, e a meta era ${reais(meta)}.`}</p></div>` : ''}
-      ${s && agora ? `<details class="ajuda"><summary>Como ler a régua lá de cima</summary><p class="nota">Branco é o que vocês gastaram e verde é o que guardaram. Se o branco passou da linha amarela de hoje, o dinheiro está indo rápido demais.${e.contas.length ? ' A linha já conta as contas fixas e as parcelas.' : ''}</p></details>` : ''}`;
+        <p class="nota">${r.investido < meta ? `Faltam ${reais(meta - r.investido)} para chegar a ${reais(meta)}.` : `Meta batida: ${fala('vocês guardaram', 'você guardou')} ${reais(r.investido)}, e a meta era ${reais(meta)}.`}</p></div>` : ''}
+      ${s && agora ? `<details class="ajuda"><summary>Como ler a régua lá de cima</summary><p class="nota">Branco é o que ${fala('vocês gastaram', 'você gastou')} e verde é o que ${fala('guardaram', 'guardou')}. Se o branco passou da linha amarela de hoje, o dinheiro está indo rápido demais.${e.contas.length ? ' A linha já conta as contas fixas e as parcelas.' : ''}</p></details>` : ''}`;
   },
 
   ano: () => {
@@ -320,18 +326,20 @@ const TELAS = {
 
   investir: () => {
     const e = visto(), r = rendimento(e), fim = r[11];
-    const itens = e.meses.flatMap((m, k) => m.investimentos.map((x, i) => [x, k, i])).reverse();
+    const todos = e.meses.flatMap((m, k) => m.investimentos.map((x, i) => [x, k, i])).reverse(), itens = todos.filter(([x]) => nomeIgual(x[4] || '', e.dono));
+    const deCadaUm = soma(todos.map(t => t[0]), 2) - soma(itens.map(t => t[0]), 2);
     const sonhos = completarSonhos(e, mesAtual()), porMes = ritmo(e, mesAtual());
     const juntando = sonhos.filter(x => !x.sonho[4]), comprados = sonhos.filter(x => x.sonho[4]), grande = juntando.find(x => x.falta) || juntando[0], outros = juntando.filter(x => x !== grande);
     const linhas = lista => `<div class="grupo">${lista.map(s => sonhoLinha(s, porMes)).join('')}</div>`;
-    return `${grande ? `<h2>${grande.falta ? 'O próximo sonho' : 'Sonho completo'}</h2>${sonhoGrande(grande, porMes)}` : '<h2>Nossos sonhos</h2><p class="nota">Cadastrem algo que vocês querem: uma viagem, a geladeira nova, a entrada da casa. A foto vai ganhando cor conforme vocês guardam.</p>'}
+    return `${grande ? `<h2>${grande.falta ? 'O próximo sonho' : 'Sonho completo'}</h2>${sonhoGrande(grande, porMes)}` : fala('<h2>Nossos sonhos</h2><p class="nota">Cadastrem algo que vocês querem: uma viagem, a geladeira nova, a entrada da casa. A foto vai ganhando cor conforme vocês guardam.</p>', '<h2>Meus sonhos</h2><p class="nota">Cadastre algo que você quer só para você: um curso, um celular, uma bicicleta. A foto vai ganhando cor conforme você guarda.</p>')}
       <div class="dupla"><button class="acao" data-acao="investir">Guardar dinheiro</button><button class="acao leve" data-acao="sonho">Novo sonho</button></div>
       ${outros.length ? `<h2>Os outros sonhos</h2>${linhas(outros)}` : ''}
-      ${porMes && juntando.some(x => x.falta) ? `<p class="nota">O ritmo de vocês é de ${reais(porMes)} por mês, sem contar os juros. O dinheiro completa primeiro os essenciais.</p>` : ''}
-      ${comprados.length ? `<h2>Já conquistamos</h2>${linhas(comprados)}` : ''}
-      ${fim.saldo ? `<h2>Até o fim do ano</h2><p class="nota">Sem resgatar nada, vocês chegam a dezembro com ${reais(fim.saldo)}. Toque em um mês para ver os números.</p><div class="grupo folga">${
-        colunas([['Vocês colocaram', '--investe', r.map(x => x.investido)], ['Juros', '--juros', r.map(x => x.juros)]], i => reais(r[i].saldo))}</div>` : ''}
+      ${porMes && juntando.some(x => x.falta) ? `<p class="nota">${fala('O ritmo de vocês', 'O seu ritmo')} é de ${reais(porMes)} por mês, sem contar os juros. O dinheiro completa primeiro os essenciais.</p>` : ''}
+      ${comprados.length ? `<h2>${fala('Já conquistamos', 'Já conquistei')}</h2>${linhas(comprados)}` : ''}
+      ${fim.saldo ? `<h2>Até o fim do ano</h2><p class="nota">Sem resgatar nada, ${fala('vocês chegam', 'você chega')} a dezembro com ${reais(fim.saldo)}. Toque em um mês para ver os números.</p><div class="grupo folga">${
+        colunas([[fala('Vocês colocaram', 'Você colocou'), '--investe', r.map(x => x.investido)], ['Juros', '--juros', r.map(x => x.juros)]], i => reais(r[i].saldo))}</div>` : ''}
       <h2>Dinheiro guardado</h2>
+      ${deCadaUm && !e.dono ? `<p class="nota">Neste ano, vocês também guardaram ${reais(deCadaUm)} para os sonhos de cada um. Esse dinheiro fica no modo Pessoal.</p>` : ''}
       ${itens.length ? '' : '<p class="nota">Nada guardado neste ano ainda.</p>'}
       ${itens.length || e.guardado.length ? `<div class="grupo">${itens.map(([x, k, i]) => `<button class="linha" data-investimento="${k}-${i}"><span>${esc(x[1] || 'Sem nome')}<small>${dia(x[0])}, ${x[3].toLocaleString('pt-BR')}% ao ano</small></span><strong>${reais(x[2])}<small>rende ${reais(rendePorMes(x))} por mês</small></strong></button>`).join('')}
       ${e.guardado.map(([onde, , vale, taxa]) => `<div class="linha"><span>${esc(onde || 'Sem nome')}<small>Guardado até o fim de ${e.ano - 1}, ${taxa.toLocaleString('pt-BR')}% ao ano</small></span><strong>${reais(vale)}</strong></div>`).join('')}</div>` : ''}
@@ -355,16 +363,16 @@ function desenhar() {
 // Sonho que acabou de completar: uma comemoração em cada celular. A primeira vez só anota os que já estavam completos.
 function festejar() {
   if (!app.estado || !app.nome) return;
-  const sonhos = completarSonhos(visto(), mesAtual()).filter(s => !s.falta), chaves = sonhos.map(s => s.sonho[0]), antes = app.completos;
+  const e = tudo(), sonhos = ['', ...(temModos() ? [app.nome] : [])].flatMap(d => completarSonhos(vista(e, d), mesAtual())).filter(s => !s.falta), chaves = sonhos.map(s => s.sonho[0]), antes = app.completos;
   const novo = antes && sonhos.find(s => !s.sonho[4] && !antes.includes(s.sonho[0]));
   if (novo && (digitado || $('#janela').open)) return; // não interrompe quem está anotando: fica para a próxima vez
   if (String(antes) !== String(chaves) && !guardar({ completos: chaves })) return;
   if (!novo) return;
-  const j = $('#janela'), [, nome, valor] = novo.sonho;
+  const j = $('#janela'), [, nome, valor, , , , quem] = novo.sonho;
   j.innerHTML = `<div class="festa" aria-hidden="true">${Array.from({ length: 28 }, (_, i) => `<i style="left:${Math.random() * 100}%;animation-delay:${Math.random() * 700}ms;background:${['#2f8bff', '#5b2be0', '#ffd23f', '#1a8f5f'][i % 4]}"></i>`).join('')}</div>
-    <h2>Vocês conseguiram!</h2><span class="moldura">${foto(novo.sonho, 100)}</span><p class="festejo"><b>${esc(nome)}</b> já tem os ${reais(valor)} completos.</p>
-    <p class="nota">Os juros são uma estimativa. Confiram o saldo antes de comprar.</p><button class="acao">Ver nosso futuro</button>`;
-  j.querySelector('.acao').onclick = () => { j.close(); tela = 'investir'; desenhar(); $('#tela').scrollTop = 0; };
+    <h2>${quem ? 'Você conseguiu!' : 'Vocês conseguiram!'}</h2><span class="moldura">${foto(novo.sonho, 100)}</span><p class="festejo"><b>${esc(nome)}</b> já tem os ${reais(valor)} completos.</p>
+    <p class="nota">Os juros são uma estimativa. ${quem ? 'Confira' : 'Confiram'} o saldo antes de comprar.</p><button class="acao">Ver ${quem ? 'meu' : 'nosso'} futuro</button>`;
+  j.querySelector('.acao').onclick = () => { j.close(); modo = quem ? 'pessoal' : 'casal'; tela = 'investir'; desenhar(); $('#tela').scrollTop = 0; };
   $('#toast').hidden = true;
   j.showModal();
 }
@@ -373,17 +381,17 @@ function festejar() {
 function desfazer(op) {
   const aindaAqui = app.fila.some(o => o.id === op.id) && !(enviando && enviando.has(op.id));
   if (aindaAqui) guardar({ fila: app.fila.filter(o => o.id !== op.id) });
-  else if (op.tipo === 'salario') lancar({ tipo: 'salario', mes: op.mes, ano: op.ano, soma: -op.soma });
-  else lancar({ tipo: op.tipo, mes: op.mes, ano: op.ano, chave: op.chave, antes: op.novo, novo: op.antes });
+  else if (op.tipo === 'salario') lancar({ tipo: 'salario', mes: op.mes, ano: op.ano, quem: op.quem, soma: -op.soma, jaSomado: -(op.jaSomado || 0) });
+  else lancar({ tipo: op.tipo, mes: op.mes, ano: op.ano, chave: op.chave, quem: op.quem, antes: op.novo, novo: op.antes });
   desenhar();
 }
 function combinar(novo) {
   if (!('combinado' in app.estado)) return avisar('Falta colar o código novo na planilha e publicar a Nova versão.');
-  const antes = visto().combinado, ops = lancar({ tipo: 'combinado', mes: mesAtual(), ano: anoAtual(), antes, novo });
+  const antes = visto().combinado, ops = lancar({ tipo: 'combinado', mes: mesAtual(), ano: anoAtual(), quem: dono() || undefined, antes, novo });
   if (!ops) return;
   tela = 'inicio';
   desenhar(); $('#tela').scrollTop = 0;
-  avisar(novo ? 'Combinado salvo' : 'Voltou para a sugestão', () => desfazer(ops[0]));
+  avisar(novo ? fala('Combinado salvo', 'Porcentagens salvas') : 'Voltou para a sugestão', () => desfazer(ops[0]));
 }
 function anotar(cat) {
   if (!digitado) return avisar('Digite o valor primeiro.');
@@ -445,13 +453,17 @@ function abrir(titulo, campos, aoSalvar, apagar, extra) {
   j.showModal();
 }
 function abrirSalario() {
-  const m = tela === 'mes' ? mes : mesAtual(), atual = visto().meses[m].salario, nome = `Salário de ${MESES[m].toLowerCase()}`;
-  abrir(nome, [['soma', atual ? `Quanto você recebeu (vai somar aos ${reais(atual)})` : 'Quanto você recebeu', 'dinheiro', 0],
-    ...(atual ? [['total', 'Ou corrija o total de vocês dois', 'dinheiro', atual]] : [])], f => {
+  const m = tela === 'mes' ? mes : mesAtual(), atual = visto().meses[m].salario, nome = `Salário de ${nomeMes(m)}`, eu = pessoal();
+  const inteiroDoMes = tudo().meses[m], doDono = comNome(inteiroDoMes), semDono = temModos() ? inteiroDoMes.salario - doDono : 0; // o que foi somado antes de o app separar por pessoa
+  abrir(nome, [['soma', atual && (eu || !semDono) ? `Quanto você recebeu (vai somar aos ${reais(atual)})` : 'Quanto você recebeu', 'dinheiro', 0],
+    ...(semDono > 0 ? [['ja', `O total do casal já tem ${reais(semDono)} sem nome. O seu está aí dentro?`, [['1', 'Sim, já está nesse total'], ['', 'Não, é para somar']], (inteiroDoMes.salarios || {})[chaveDe(app.nome)] ? '' : '1']] : []),
+    ...(atual ? [['total', eu ? 'Ou corrija o seu total' : 'Ou corrija o total de vocês dois', 'dinheiro', atual]] : [])], f => {
     const recebeu = centavos(f.soma), correcao = atual ? centavos(f.total) - atual : 0;
     if (recebeu && correcao) return 'Preencha só um: o que você recebeu ou o total corrigido.';
     if (!recebeu && !correcao) return 'Digite quanto você recebeu.';
-    const ops = lancar({ tipo: 'salario', mes: m, soma: recebeu || correcao }); // manda a diferença: não apaga o que o outro somou
+    if (!eu && correcao && atual + correcao < doDono) return `O total não pode ser menor que ${reais(doDono)}, que já têm nome. Corrija o salário no modo Pessoal.`;
+    // manda a diferença: não apaga o que o outro somou. A correção do total do casal não é de ninguém
+    const ops = lancar({ tipo: 'salario', mes: m, soma: recebeu || correcao, ...(temModos() && (recebeu || eu) ? { quem: app.nome } : {}), ...(recebeu && f.ja ? { jaSomado: Math.min(recebeu, semDono) } : {}) });
     if (!ops) return FALHOU;
     avisar(`${nome}: ${reais(visto().meses[m].salario)}`, () => desfazer(ops[0]));
     return '';
@@ -464,23 +476,29 @@ function abrirGasto(i) {
     desenhar();
     if (ops) avisar(`${ops.length} parcelas apagadas`, () => ops.forEach(desfazer));
   }] : daqui.length ? null : ['Repetir hoje', () => gastar([hoje(), g[1], g[2], g[3], app.nome])];
-  const quem = g[4] || '', pessoas = [...new Set([app.nome, quem, ...visto().meses.flatMap(x => x.gastos.map(y => y[4] || ''))])].map(p => [p, p || 'Sem nome']);
+  const quem = g[4] || '', pessoas = [...new Set([app.nome, quem, ...tudo().meses.flatMap(x => x.gastos.map(y => y[4] || ''))])].map(p => [p, p || 'Sem nome']);
   const cats = [...new Set([...app.estado.categorias, g[2]])].map(c => [c, c || 'Sem categoria']);
   abrir('Mudar gasto', [['valor', 'Valor', 'dinheiro', g[3]], ['texto', 'O que foi', 'texto', g[1]], ['cat', 'Categoria', cats, g[2]], ['quem', 'Quem gastou', pessoas, quem], ['data', 'Data', 'data', g[0]]],
     f => centavos(f.valor) ? mudar('gasto', m, g, [f.data, f.texto.trim(), f.cat, centavos(f.valor), f.quem]) : 'Digite um valor maior que zero.',
     { tipo: 'gasto', mes: m, antes: g }, extra);
 }
 
+// De quem é uma conta, um sonho ou um dinheiro guardado. Sem nome = dos dois; o novo nasce no modo que está aberto.
+function campoDono(atual, meu, nosso, comOsOutros) {
+  if (!temModos()) return [];
+  const nomes = [...new Set([app.nome, ...(comOsOutros ? Object.keys(pessoas()) : []), ...(atual ? [atual] : [])])];
+  return [['quem', 'De quem é', [...nomes.map(n => [n, n === app.nome ? meu : `De ${n}`]), ['', nosso]], atual ?? dono()]];
+}
 function abrirConta(chave) {
   if (codigoAntigo()) return;
-  const e = visto(), c = e.contas.find(x => x[0] === chave), padrao = e.categorias.includes('Contas da casa') ? 'Contas da casa' : e.categorias[0];
-  const [, nome, valor, cat, dia] = c || ['', '', 0, padrao, 10], cats = [...new Set([...e.categorias, cat])].map(x => [x, x || 'Sem categoria']);
-  abrir(c ? 'Mudar conta fixa' : 'Nova conta fixa', [['nome', 'Nome da conta', 'texto', nome], ['valor', 'Quanto costuma ser', 'dinheiro', valor], ['dia', 'Vence todo dia', Array.from({ length: 31 }, (_, i) => [String(i + 1), String(i + 1)]), String(dia)], ['cat', 'Categoria', cats, cat]], f => {
+  const e = tudo(), c = e.contas.find(x => x[0] === chave), padrao = e.categorias.includes('Contas da casa') ? 'Contas da casa' : e.categorias[0];
+  const [, nome, valor, cat, dia, deQuem] = c || ['', '', 0, padrao, 10], cats = [...new Set([...e.categorias, cat])].map(x => [x, x || 'Sem categoria']);
+  abrir(c ? 'Mudar conta fixa' : 'Nova conta fixa', [['nome', 'Nome da conta', 'texto', nome], ['valor', 'Quanto costuma ser', 'dinheiro', valor], ['dia', 'Vence todo dia', Array.from({ length: 31 }, (_, i) => [String(i + 1), String(i + 1)]), String(dia)], ['cat', 'Categoria', cats, cat], ...campoDono(deQuem, 'Só minha', 'De nós dois', true)], f => {
     const novoNome = f.nome.trim();
     if (!novoNome) return 'Escreva o nome da conta.';
     if (!centavos(f.valor)) return 'Digite um valor maior que zero.';
-    if (e.contas.some(x => x[0] !== chave && nomeIgual(x[1], novoNome))) return 'Já existe uma conta com esse nome.';
-    const ops = [{ tipo: 'conta', chave: chave || novoId(), antes: c && c.slice(1), novo: [novoNome, centavos(f.valor), f.cat, Number(f.dia)] }];
+    if (e.contas.some(x => x[0] !== chave && nomeIgual(x[1], novoNome))) return `Já existe uma conta com esse nome${temModos() ? `. Escreva, por exemplo: ${novoNome} ${app.nome}` : '.'}`;
+    const ops = [{ tipo: 'conta', chave: chave || novoId(), antes: c && c.slice(1), novo: [novoNome, centavos(f.valor), f.cat, Number(f.dia), f.quem || ''] }];
     // mudou o nome de uma conta já paga: o gasto acompanha, senão ela voltaria a aparecer como não paga
     const pago = c && !nomeIgual(nome, novoNome) && e.meses[mesAtual()].gastos.find(g => nomeIgual(g[1], nome));
     if (pago) ops.push({ tipo: 'gasto', mes: mesAtual(), ano: anoAtual(), antes: pago, novo: [pago[0] || hoje(), novoNome, ...pago.slice(2)] });
@@ -496,14 +514,14 @@ function pagar(chave) {
 function abrirInvestimento(m, i, sobra) {
   const x = m === undefined ? undefined : visto().meses[m].investimentos[i];
   const e = visto(), ultimos = [...e.guardado.map(g => [g[0], g[3]]), ...e.meses.flatMap(y => y.investimentos.map(z => [z[1], z[3]]))], [lugar, juro] = ultimos.at(-1) || ['', ''];
-  const [data, onde, valor, taxa] = x || (sobra ? [sobra[1], lugar, sobra[0], juro] : [hoje(), '', 0, '']);
-  abrir(x ? 'Mudar dinheiro guardado' : 'Guardar dinheiro', [['valor', 'Valor', 'dinheiro', valor], ['onde', 'Onde investiu', 'texto', onde], ['taxa', 'Juros ao ano, em %', 'taxa', String(taxa).replace('.', ',')], ['data', 'Data', 'data', data]], f => {
+  const [data, onde, valor, taxa, deQuem] = x || (sobra ? [sobra[1], lugar, sobra[0], juro] : [hoje(), '', 0, '']);
+  abrir(x ? 'Mudar dinheiro guardado' : 'Guardar dinheiro', [['valor', 'Valor', 'dinheiro', valor], ['onde', 'Onde investiu', 'texto', onde], ['taxa', 'Juros ao ano, em %', 'taxa', String(taxa).replace('.', ',')], ['data', 'Data', 'data', data], ...campoDono(deQuem, 'Para os meus sonhos', 'Para os sonhos dos dois')], f => {
     const juros = Number(f.taxa.replace('%', '').replace(',', '.').trim() || 0);
     if (!centavos(f.valor)) return 'Digite um valor maior que zero.';
     if (!f.onde.trim()) return 'Escreva onde investiu.';
     if (!(juros >= 0 && juros <= 100)) return 'Digite os juros de 0 a 100. Exemplo: 12,5';
-    const erro = mudar('investimento', m, x, [f.data, f.onde.trim(), centavos(f.valor), Math.round(juros * 1e4) / 1e4]);
-    const proximo = completarSonhos(visto(), mesAtual()).find(s => s.falta && !s.sonho[4]);
+    const erro = mudar('investimento', m, x, [f.data, f.onde.trim(), centavos(f.valor), Math.round(juros * 1e4) / 1e4, ...(temModos() ? [f.quem] : [])]);
+    const proximo = completarSonhos(vista(tudo(), f.quem || ''), mesAtual()).find(s => s.falta && !s.sonho[4]);
     if (!erro && !x) avisar(`${reais(centavos(f.valor))} guardados.${proximo ? ` Faltam ${reais(proximo.falta)} para: ${proximo.sonho[1]}` : ''}`);
     return erro;
   }, x && { tipo: 'investimento', mes: m, antes: x });
@@ -529,16 +547,16 @@ async function encolher(arquivo) {
   throw new Error('foto grande demais');
 }
 function abrirSonho(chave) {
-  const s = chave && visto().sonhos.find(x => x[0] === chave), [, nome, valor, prioridade, comprado, foto] = s || ['', '', 0, 0, false, ''];
+  const s = chave && visto().sonhos.find(x => x[0] === chave), [, nome, valor, prioridade, comprado, foto, deQuem] = s || ['', '', 0, 0, false, ''];
   let nova = '', lendo = false;
-  abrir(s ? 'Mudar sonho' : 'Novo sonho', [['nome', 'O que vocês querem', 'texto', nome], ['valor', 'Quanto custa', 'dinheiro', valor], ['prioridade', 'Prioridade', PRIORIDADES, String(prioridade)],
-    ...(s ? [['comprado', 'Situação', [['', 'Juntando dinheiro'], ['1', 'Já compramos']], comprado ? '1' : '']] : [])], f => {
+  abrir(s ? 'Mudar sonho' : 'Novo sonho', [['nome', fala('O que vocês querem', 'O que você quer'), 'texto', nome], ['valor', 'Quanto custa', 'dinheiro', valor], ['prioridade', 'Prioridade', PRIORIDADES, String(prioridade)],
+    ...(s ? [['comprado', 'Situação', [['', 'Juntando dinheiro'], ['1', fala('Já compramos', 'Já comprei')]], comprado ? '1' : '']] : []), ...campoDono(deQuem, 'Só meu', 'De nós dois')], f => {
     if (lendo) return 'Espere a foto terminar de abrir.';
     if (!f.nome.trim()) return 'Escreva o nome do sonho.';
     if (!centavos(f.valor)) return 'Digite quanto custa.';
     const idFoto = nova ? novoId() : foto;
     if (nova && !guardar({ fotos: { ...app.fotos, [idFoto]: nova } })) return FALHOU;
-    const novo = [f.nome.trim(), centavos(f.valor), Number(f.prioridade), !!f.comprado, idFoto];
+    const novo = [f.nome.trim(), centavos(f.valor), Number(f.prioridade), !!f.comprado, idFoto, f.quem || ''];
     return lancar({ tipo: 'sonho', chave: chave || novoId(), antes: s && s.slice(1), novo }) ? '' : FALHOU;
   }, s && { tipo: 'sonho', chave, antes: s.slice(1) });
 
@@ -577,6 +595,13 @@ async function ligar(form) {
   sincronizar();
 }
 
+function trocarModo(novo) {
+  if (novo === 'pessoal' && !temModos()) return avisar('Falta colar o código novo na planilha e publicar a Nova versão.');
+  modo = novo; filtro = ''; rascunho = null; todas = false;
+  desenhar();
+  $(`[data-modo="${modo}"]`).focus({ preventScroll: true });
+}
+
 document.addEventListener('click', ev => {
   const b = ev.target.closest('button');
   if (!b) return;
@@ -587,6 +612,7 @@ document.addEventListener('click', ev => {
     mostrarValor();
     $('#toast').hidden = true; // não cobrir as categorias no próximo lançamento
   } else if (d.cat) anotar(d.cat);
+  else if (d.modo) trocarModo(d.modo);
   else if (d.tela) { tela = d.tela; rascunho = null; filtro = ''; parte = 'resumo'; todas = false; mes = marcado = mesAtual(); desenhar(); $('#tela').scrollTop = 0; }
   else if (d.ir) { mes += Number(d.ir); filtro = ''; desenhar(); }
   else if (d.filtro !== undefined) { tela = 'mes'; filtro = d.filtro; parte = 'gastos'; desenhar(); $('#tela').scrollTop = 0; }
@@ -611,7 +637,12 @@ document.addEventListener('click', ev => {
 document.addEventListener('submit', ev => { if (ev.target.id === 'ligar') { ev.preventDefault(); ligar(ev.target); } });
 document.addEventListener('input', ev => { if (ev.target.id === 'desc') descricao = ev.target.value; if (ev.target.id === 'vezes') vezes = Number(ev.target.value); });
 document.addEventListener('keydown', ev => { if (ev.target.id === 'desc' && ev.key === 'Enter') ev.target.blur(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { letra(); sincronizar(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { saiu = Date.now(); return; }
+  // o iPhone às vezes só esconde o app: depois de 5 minutos fora, conta como abrir de novo
+  if (saiu && Date.now() - saiu > 3e5 && !$('#janela').open && modo !== 'pessoal') { modo = 'pessoal'; filtro = ''; rascunho = null; desenhar(); }
+  letra(); sincronizar();
+});
 addEventListener('online', sincronizar);
 
 // O texto acompanha o tamanho de letra escolhido no iPhone, até onde as telas aguentam.
@@ -625,7 +656,7 @@ function letra() {
 }
 
 if (app.estado) { // esquece fotos que não são mais de nenhum sonho
-  const usadas = new Set(visto().sonhos.map(s => s[5]));
+  const usadas = new Set(tudo().sonhos.map(s => s[5]));
   guardar({ fotos: Object.fromEntries(Object.entries(app.fotos).filter(([k]) => usadas.has(k))) });
 }
 letra();

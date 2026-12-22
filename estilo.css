@@ -11,8 +11,12 @@ button { border:0; background:none; touch-action:manipulation; cursor:pointer; }
 
 /* topo: quanto resta + a régua do salário */
 header { background:var(--topo); color:#fff; padding:calc(env(safe-area-inset-top) + 8px) 20px 14px; }
+header.pessoal { background:linear-gradient(115deg,#0c6472,#17539a 75%); }
 header.negativo { background:#a3221b; }
-.cabeca { display:flex; justify-content:space-between; align-items:center; min-height:40px; }
+.modos { display:flex; flex:none; background:#0000002e; border-radius:12px; padding:3px; margin-left:-3px; }
+.modos button { min-height:42px; padding:0 13px; border-radius:9px; color:#fff; font-size:.941rem; }
+.modos [aria-pressed=true] { background:#fff; color:#20244a; font-weight:700; }
+.cabeca { display:flex; justify-content:space-between; align-items:center; min-height:40px; margin-bottom:8px; }
 .troca { display:flex; align-items:center; margin-left:-14px; font-weight:700; font-size:1.118rem; }
 .troca button { width:44px; height:44px; font-size:1.647rem; line-height:1; }
 .troca button:disabled { opacity:.3; }
