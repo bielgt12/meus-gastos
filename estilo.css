@@ -24,6 +24,8 @@ header.negativo { background:#a3221b; }
 .ligacao.alerta { color:var(--marca); font-weight:700; }
 .pergunta { font-size:1.412rem; font-weight:700; }
 .resta { font-size:2.588rem; font-weight:700; line-height:1.1; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+.titulo { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0 12px; }
+.titulo button { min-height:44px; padding:0 14px; border-radius:12px; background:#ffffff26; font-size:.882rem; font-weight:700; }
 .juros { font-size:.882rem; margin-top:4px; }
 .numeros { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; margin-top:26px; }
 .numeros > * { padding:0; text-align:left; min-height:44px; }

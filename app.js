@@ -115,13 +115,13 @@ function topo() {
       const d = new Date(), c = contasDoMes(e, m), livre = Math.max(0, base - c.pagas - c.falta);
       const ponto = (c.pagas + livre * d.getDate() / new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()) / base * 100;
       const hojeNaRegua = m === mesAtual() ? `<i class="hoje" style="left:${ponto}%"></i><span style="left:${Math.min(94, Math.max(6, ponto))}%">hoje</span>` : '';
-      corpo = `<div>${r.sobra < 0 ? `Passou do salário${doMes && ` de${doMes}`} em` : m === mesAtual() ? `Ainda resta${doMes && ` em${doMes}`}` : 'Sobrou'}</div><div class="resta">${reais(Math.abs(r.sobra))}</div>
+      corpo = `<div class="titulo"><span>${r.sobra < 0 ? `Passou do salário${doMes && ` de${doMes}`} em` : m === mesAtual() ? `Ainda resta${doMes && ` em${doMes}`}` : 'Sobrou'}</span>${tela === 'gastar' ? '' : '<button data-acao="salario">Mudar salário</button>'}</div><div class="resta">${reais(Math.abs(r.sobra))}</div>
         <div class="regua" role="img" aria-label="Gastos: ${pct(r.gastos, r.salario)} do salário. Guardado: ${pct(r.investido, r.salario)}.">
         <i class="g" style="width:${larguras[0]}%"></i><i class="v" style="left:${larguras[0]}%;width:${larguras[1]}%"></i>${hojeNaRegua}</div>`;
       larguras = [r.gastos / base * 100, r.investido / base * 100];
     }
     if (noMes && (r.salario || r.gastos || r.investido)) corpo += `<div class="numeros">
-      ${r.salario ? `<button data-acao="salario" aria-label="${fala('Salário de vocês dois', 'Seu salário')}: ${reais(r.salario)}. Tocar para somar ou corrigir"><span>Salário <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.500 4.500l3 3L8 19z"/></svg></span><b>${semCifrao(r.salario)}</b></button>` : ''}
+      ${r.salario ? `<button data-acao="salario" aria-label="${fala('Salário de vocês dois', 'Seu salário')}: ${reais(r.salario)}. Tocar para mudar"><span>Salário <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.500 4.500l3 3L8 19z"/></svg></span><b>${semCifrao(r.salario)}</b></button>` : ''}
       <div><span><i class="g"></i>Gastos${r.salario ? `, ${Math.round(r.gastos / r.salario * 100)}%` : ''}</span><b>${semCifrao(r.gastos)}</b></div>
       <div><span><i class="v"></i>Guardado</span><b>${semCifrao(r.investido)}</b></div></div>`;
   }
@@ -453,19 +453,24 @@ function abrir(titulo, campos, aoSalvar, apagar, extra) {
   j.showModal();
 }
 function abrirSalario() {
-  const m = tela === 'mes' ? mes : mesAtual(), atual = visto().meses[m].salario, nome = `Salário de ${nomeMes(m)}`, eu = pessoal();
-  const inteiroDoMes = tudo().meses[m], doDono = comNome(inteiroDoMes), semDono = temModos() ? inteiroDoMes.salario - doDono : 0; // o que foi somado antes de o app separar por pessoa
-  abrir(nome, [['soma', atual && (eu || !semDono) ? `Quanto você recebeu (vai somar aos ${reais(atual)})` : 'Quanto você recebeu', 'dinheiro', 0],
-    ...(semDono > 0 ? [['ja', `O total do casal já tem ${reais(semDono)} sem nome. O seu está aí dentro?`, [['1', 'Sim, já está nesse total'], ['', 'Não, é para somar']], (inteiroDoMes.salarios || {})[chaveDe(app.nome)] ? '' : '1']] : []),
-    ...(atual ? [['total', eu ? 'Ou corrija o seu total' : 'Ou corrija o total de vocês dois', 'dinheiro', atual]] : [])], f => {
-    const recebeu = centavos(f.soma), correcao = atual ? centavos(f.total) - atual : 0;
-    if (recebeu && correcao) return 'Preencha só um: o que você recebeu ou o total corrigido.';
-    if (!recebeu && !correcao) return 'Digite quanto você recebeu.';
-    if (!eu && correcao && atual + correcao < doDono) return `O total não pode ser menor que ${reais(doDono)}, que já têm nome. Corrija o salário no modo Pessoal.`;
-    // manda a diferença: não apaga o que o outro somou. A correção do total do casal não é de ninguém
-    const ops = lancar({ tipo: 'salario', mes: m, soma: recebeu || correcao, ...(temModos() && (recebeu || eu) ? { quem: app.nome } : {}), ...(recebeu && f.ja ? { jaSomado: Math.min(recebeu, semDono) } : {}) });
-    if (!ops) return FALHOU;
-    avisar(`${nome}: ${reais(visto().meses[m].salario)}`, () => desfazer(ops[0]));
+  const m = tela === 'mes' ? mes : mesAtual(), e = tudo().meses[m], com = temModos(), salarios = e.salarios || {}, eu = chaveDe(app.nome);
+  const meu = com ? salarios[eu] || 0 : e.salario, semDono = com ? e.salario - comNome(e) : 0; // semDono = o que foi somado antes de o app separar por pessoa
+  // no Casal dá para corrigir também o do outro e a parte sem nome: [rótulo, quanto, de quem]
+  const outros = !com || pessoal() ? [] : Object.keys(salarios).filter(k => k !== eu).map(k => { const n = Object.keys(pessoas()).find(p => chaveDe(p) === k) || k; return [`Salário de ${esc(n)}`, salarios[k], n]; });
+  if (meu && semDono > 0 && !pessoal()) outros.push(['Parte do total que está sem nome', semDono]);
+  abrir(`Salário de ${nomeMes(m)}`, [['meu', com ? 'O seu salário' : 'Salário de vocês dois', 'dinheiro', meu],
+    ...(!meu && semDono > 0 ? [['ja', `O total do casal já tem ${reais(semDono)} sem nome. O seu está aí dentro?`, [['1', 'Sim, já está nesse total'], ['', 'Não, é para somar']], '1']] : []),
+    ...outros.map(([rotulo, valor], i) => ['outro' + i, rotulo, 'dinheiro', valor]),
+    ...(meu ? [['extra', `Recebeu um extra? Ele soma ao ${com ? 'seu salário' : 'salário'}`, 'dinheiro', 0]] : [])], f => {
+    const novo = centavos(f.meu), extra = meu ? centavos(f.extra) : 0;
+    if (extra && novo !== meu) return 'Mude só um: o salário ou o extra.';
+    // manda a diferença: não apaga o que o outro celular somou
+    const op = (soma, quem, mais) => ({ tipo: 'salario', mes: m, soma, ...(com && quem ? { quem } : {}), ...mais });
+    const ops = [op(novo - meu + extra, app.nome, f.ja ? { jaSomado: Math.min(novo, semDono) } : {}), ...outros.map(([, valor, quem], i) => op(centavos(f['outro' + i]) - valor, quem))].filter(o => o.soma);
+    if (!ops.length) return meu ? 'Digite o valor novo ou toque em Cancelar.' : 'Digite quanto você recebeu.';
+    const feitas = lancar(...ops);
+    if (!feitas) return FALHOU;
+    avisar(`Salário de ${nomeMes(m)}: ${reais(visto().meses[m].salario)}`, () => feitas.forEach(desfazer));
     return '';
   });
 }
